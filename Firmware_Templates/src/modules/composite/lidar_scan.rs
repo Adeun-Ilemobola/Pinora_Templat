@@ -129,7 +129,11 @@ pub enum ScanAdvance {
 pub struct ScanPlan {
     start: Point,
     end: Point,
-    step: u32,
+    /// Degrees between stops along a row. With several sensors side by side this is
+    /// the sensors' combined width, so x and y steps can differ.
+    x_step: u32,
+    /// Degrees between rows.
+    y_step: u32,
     /// Where the servos were when the last move was requested.
     from: Point,
     /// Where the last move was going.
@@ -138,14 +142,16 @@ pub struct ScanPlan {
 }
 
 impl ScanPlan {
-    /// Plans a scan from `start` to `end`. Both are validated, as is `step`.
-    pub fn new(start: &Point, end: &Point, step: u32) -> Result<Self, ScanError> {
+    /// Plans a scan from `start` to `end`. Both corners and both steps are validated.
+    pub fn new(start: &Point, end: &Point, x_step: u32, y_step: u32) -> Result<Self, ScanError> {
         validate_roi(end, start)?;
-        validate_step(step)?;
+        validate_step(x_step)?;
+        validate_step(y_step)?;
         Ok(Self {
             start: start.clone(),
             end: end.clone(),
-            step,
+            x_step,
+            y_step,
             from: start.clone(),
             target: start.clone(),
             row_limit_x: end.x,
@@ -160,10 +166,10 @@ impl ScanPlan {
     /// Total positions the scan visits (`cols × rows`) when the servos reach every
     /// target. Clamped servos change this: it can then be off in either direction.
     pub fn total_points(&self) -> u32 {
-        positions(self.start.x, self.end.x, self.step).saturating_mul(positions(
+        positions(self.start.x, self.end.x, self.x_step).saturating_mul(positions(
             self.start.y,
             self.end.y,
-            self.step,
+            self.y_step,
         ))
     }
 
@@ -190,10 +196,10 @@ impl ScanPlan {
             } else {
                 self.end.x
             };
-            self.target.y = step_toward(current.y, self.end.y, self.step);
+            self.target.y = step_toward(current.y, self.end.y, self.y_step);
             ScanAdvance::NextRow(self.target.clone())
         } else {
-            self.target.x = step_toward(current.x, self.row_limit_x, self.step);
+            self.target.x = step_toward(current.x, self.row_limit_x, self.x_step);
             ScanAdvance::NextColumn(self.target.clone())
         }
     }

@@ -33,7 +33,7 @@ impl FakeServos {
 
 /// Runs a scan on `servos` and returns every position recorded.
 fn scan_on(servos: FakeServos, start: Point, end: Point, step: u32) -> Vec<Point> {
-    let mut plan = ScanPlan::new(&start, &end, step).expect("valid plan");
+    let mut plan = ScanPlan::new(&start, &end, step, step).expect("valid plan");
     let mut current = servos.move_to(&plan.start());
     let mut visited = vec![];
     for _ in 0..200_000 {
@@ -52,7 +52,7 @@ fn scan_on(servos: FakeServos, start: Point, end: Point, step: u32) -> Vec<Point
 /// position, flush every `POINTS_PER_CHUNK`, then advance. Returns the visited
 /// positions, the largest buffer size seen and the number of chunks emitted.
 fn simulate(start: Point, end: Point, step: u32) -> (Vec<Point>, usize, u32, u32) {
-    let mut plan = ScanPlan::new(&start, &end, step).expect("valid plan");
+    let mut plan = ScanPlan::new(&start, &end, step, step).expect("valid plan");
     let expected = plan.total_points();
     let mut current = FULL_RANGE.move_to(&plan.start());
     let mut visited = vec![];
@@ -131,7 +131,7 @@ fn the_case_from_the_finding_now_terminates() {
 #[test]
 fn the_default_full_scan_has_the_expected_size() {
     // Lidar defaults: start (max) = (-90, 90), end (min) = (90, -90), step 1.
-    let plan = ScanPlan::new(&p(-90, 90), &p(90, -90), 1).unwrap();
+    let plan = ScanPlan::new(&p(-90, 90), &p(90, -90), 1, 1).unwrap();
     assert_eq!(plan.total_points(), 181 * 181);
     assert_eq!(chunk_count(plan.total_points()), 328);
 }
@@ -158,7 +158,7 @@ fn rows_alternate_direction() {
 
 #[test]
 fn the_next_position_comes_from_the_position_it_is_given() {
-    let mut plan = ScanPlan::new(&p(0, 5), &p(10, 0), 2).unwrap();
+    let mut plan = ScanPlan::new(&p(0, 5), &p(10, 0), 2, 2).unwrap();
     assert_eq!(plan.advance(&p(0, 5)), ScanAdvance::NextColumn(p(2, 5)));
     // Not where the plan sent it: a command moved the servo to (7, 3) during the scan.
     assert_eq!(plan.advance(&p(7, 3)), ScanAdvance::NextColumn(p(9, 3)));
@@ -169,7 +169,7 @@ fn the_next_position_comes_from_the_position_it_is_given() {
 #[test]
 fn a_servo_moved_during_a_scan_is_followed_to_the_end() {
     // Moved past the end row and outside the ROI: the scan still comes back and ends.
-    let mut plan = ScanPlan::new(&p(0, 2), &p(2, 0), 1).unwrap();
+    let mut plan = ScanPlan::new(&p(0, 2), &p(2, 0), 1, 1).unwrap();
     let _ = plan.advance(&p(0, 2));
     let mut current = p(-5, -3);
     for _ in 0..50 {
@@ -262,7 +262,8 @@ fn invalid_steps_are_rejected() {
         Err(ScanError::InvalidStep { step: 181 })
     );
     assert!(validate_step(1).is_ok() && validate_step(MAX_STEP).is_ok());
-    assert!(ScanPlan::new(&p(0, 0), &p(1, 1), 0).is_err());
+    assert!(ScanPlan::new(&p(0, 0), &p(1, 1), 0, 1).is_err());
+    assert!(ScanPlan::new(&p(0, 0), &p(1, 1), 1, 0).is_err());
 }
 
 #[test]
@@ -314,4 +315,58 @@ fn travel_is_the_larger_of_the_two_axes() {
 fn the_reading_timeout_outlasts_the_longest_measurement() {
     const LONGEST_TIMING_BUDGET_US: u64 = 500_000;
     const { assert!(READING_TIMEOUT_US > 2 * LONGEST_TIMING_BUDGET_US) };
+}
+
+/// Runs a scan with separate x and y steps on servos that reach every target.
+fn scan_xy(start: Point, end: Point, x_step: u32, y_step: u32) -> (Vec<Point>, u32) {
+    let mut plan = ScanPlan::new(&start, &end, x_step, y_step).expect("valid plan");
+    let total = plan.total_points();
+    let mut current = plan.start();
+    let mut visited = vec![];
+    for _ in 0..200_000 {
+        visited.push(current.clone());
+        match plan.advance(&current) {
+            ScanAdvance::Done => return (visited, total),
+            ScanAdvance::NextColumn(next) | ScanAdvance::NextRow(next) => current = next,
+        }
+    }
+    panic!("scan did not terminate");
+}
+
+#[test]
+fn two_sensors_side_by_side_stop_every_second_column_on_every_row() {
+    let (visited, total) = scan_xy(p(0, 2), p(4, 0), 2, 1);
+    assert_eq!(
+        visited,
+        vec![
+            p(0, 2),
+            p(2, 2),
+            p(4, 2),
+            p(4, 1),
+            p(2, 1),
+            p(0, 1),
+            p(0, 0),
+            p(2, 0),
+            p(4, 0),
+        ]
+    );
+    assert_eq!(total, 9);
+}
+
+#[test]
+fn the_point_total_counts_each_axis_with_its_own_step() {
+    // Default full range: 91 stops per row (x by 2), 181 rows (y by 1).
+    let plan = ScanPlan::new(&p(-90, 90), &p(90, -90), 2, 1).unwrap();
+    assert_eq!(plan.total_points(), 91 * 181);
+    let (visited, total) = scan_xy(p(-90, 90), p(90, -90), 2, 1);
+    assert_eq!(visited.len() as u32, total);
+}
+
+#[test]
+fn an_x_step_that_does_not_divide_the_row_still_lands_on_its_end() {
+    let (visited, total) = scan_xy(p(0, 1), p(5, 0), 2, 1);
+    assert_eq!(visited.first(), Some(&p(0, 1)));
+    assert_eq!(visited.last(), Some(&p(0, 0)), "the second row runs back");
+    assert!(visited.contains(&p(5, 1)), "clamped onto the row end");
+    assert_eq!(visited.len() as u32, total);
 }

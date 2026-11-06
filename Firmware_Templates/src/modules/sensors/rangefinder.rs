@@ -51,7 +51,7 @@ impl<'d> Rangefinder<'d> {
             .map_err(|error| anyhow::anyhow!("Failed to set VL53L1X distance mode: {error:?}"))?;
 
         sensor
-            .set_timing_budget_ms(50)
+            .set_timing_budget_ms(33)
             .map_err(|error| anyhow::anyhow!("Failed to set VL53L1X timing budget: {error:?}"))?;
 
         let rangefinder = Self {
@@ -59,7 +59,7 @@ impl<'d> Rangefinder<'d> {
             sensor,
             range_mm: 0,
             is_ranging: false,
-            timing_budget_ms: 50,
+            timing_budget_ms: 33,
             distance_mode: DistanceMode::Long,
             error_limit: RateLimiter::per_second(1),
         };

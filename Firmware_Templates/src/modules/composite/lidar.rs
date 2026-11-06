@@ -55,6 +55,9 @@ pub struct Lidar<'d> {
     max_point: Point,
 
     step: u32,
+    /// Sensors side by side along x. Each stop covers this many columns, so x moves
+    /// `step` × this per stop. One sensor today; y always moves by `step`.
+    sensors_per_row: u32,
     curr_scan_mode: ScanState,
     scan: Option<ScanPlan>,
 
@@ -123,6 +126,7 @@ impl<'d> Lidar<'d> {
             min_point: Point { x: 90, y: -90 },
             max_point: Point { x: -90, y: 90 },
             step: 1,
+            sensors_per_row: 1,
             curr_scan_mode: ScanState::Idol,
             scan: None,
             scan_time: std::time::Instant::now(),
@@ -308,6 +312,7 @@ impl<'d> Module for Lidar<'d> {
         }
 
         let position = self.servo_position();
+
         if let Some(distant) = reading {
             self.point_map.push(RangPoint {
                 x: position.x,
@@ -315,6 +320,7 @@ impl<'d> Module for Lidar<'d> {
                 distant,
             });
         }
+
         // Bounded buffer: flush every full chunk, not only at row ends.
         if self.point_map.len() >= POINTS_PER_CHUNK {
             self.flush_point_map();
@@ -389,7 +395,12 @@ impl<'d> Module for Lidar<'d> {
                     self.step = *step;
                 }
                 LidarCommandPayload::StartScan {} => {
-                    let plan = ScanPlan::new(&self.max_point, &self.min_point, self.step)?;
+                    let plan = ScanPlan::new(
+                        &self.max_point,
+                        &self.min_point,
+                        self.step * self.sensors_per_row,
+                        self.step,
+                    )?;
                     self.rangefinder.start_ranging()?;
                     self.move_to_point(&plan.start())?;
                     self.scan_time = std::time::Instant::now();

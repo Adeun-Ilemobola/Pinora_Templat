@@ -40,7 +40,7 @@ pub const PIN_MAP: [PinUse; 5] = [
     PinUse {
         gpio: 21,
         owner: "I²C0 SDA",
-        note: "100 kHz; no consumer in this image",
+        note: "100 kHz; used by the LiDAR (PCA9685 servos, VL53L1X)",
     },
     PinUse {
         gpio: 22,
