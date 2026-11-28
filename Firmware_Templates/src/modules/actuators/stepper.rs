@@ -40,7 +40,7 @@ pub struct StepperPinAuto<'d> {
 }
 
 pub enum StepperPinMode<'d> {
-    Manuel(StepperPins<'d>),
+    Manual(StepperPins<'d>),
     Auto(StepperPinAuto<'d>),
 }
 
@@ -98,12 +98,12 @@ impl<'d> StepperMotor<'d> {
         let timer = &mut self.step_timer;
         let pins = &mut self.motion_mode;
         let output = self.motion.tick(|sequence_index| {
-            // Not yet time for the next electrical step.
+            // Not yet time for the next electrical step. `ready()` advances the deadline
+            // without drifting, so do not call `reset()` here.
             if !timer.ready() {
                 return Ok(false);
             }
             write_coils(pins, Some(sequence_index))?;
-            timer.reset();
             Ok::<bool, anyhow::Error>(true)
         })?;
         self.apply(output)
@@ -148,7 +148,7 @@ fn write_coils(pins: &mut StepperPinMode<'_>, sequence_index: Option<usize>) -> 
             p.latch.high()?;
             p.latch.low()?;
         }
-        StepperPinMode::Manuel(p) => {
+        StepperPinMode::Manual(p) => {
             let sequence = sequence_index.map_or([0; 4], |index| POSITIVE_SEQUENCE[index]);
             p.in1.set_state(sequence[0] == 1)?;
             p.in2.set_state(sequence[1] == 1)?;
@@ -160,19 +160,13 @@ fn write_coils(pins: &mut StepperPinMode<'_>, sequence_index: Option<usize>) -> 
 }
 
 impl<'d> Module for StepperMotor<'d> {
-    fn register(&self) -> Result<(), EmitterError> {
-        self.emit_registration()?;
+    /// Replays the position, current mode, and pivot limits (at boot and on rediscovery).
+    fn first_emit(&mut self) -> Result<(), EmitterError> {
+        let (pivot_min, pivot_max) = self.motion.pivot_limits();
         self.emit(ModuleEvent::StepperMotor(StepperMotorEvent::GetAngle {
             angle: step_to_angle(self.motion.step()),
             step: self.motion.step(),
         }));
-        Ok(())
-    }
-
-    /// Replays the current mode and pivot limits (at boot and on rediscovery; Phase 2A).
-    /// The position is sent by `register`.
-    fn first_emit(&mut self) -> Result<(), EmitterError> {
-        let (pivot_min, pivot_max) = self.motion.pivot_limits();
         self.emit(ModuleEvent::StepperMotor(StepperMotorEvent::GetMode {
             mode: self.motion.mode().kind(),
         }));

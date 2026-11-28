@@ -6,27 +6,23 @@
 //! suppressed since the previous one, so a sensor failing on every tick cannot flood
 //! the transport queues.
 //!
-//! Pure (no ESP-IDF): the caller passes the current time, so this is tested on the
-//! host (`tests/firmware-host`).
+//! Pure (no ESP-IDF): delegates to [`crate::utilities::rate_limit::RateLimiter`] on
+//! `u64` microseconds so it is tested on the host (`tests/firmware-host`).
 
 use std::collections::HashMap;
 
 use pinora_protocol::{LogPriority, SysLogEvent};
 
 use crate::core::module::{Module, ModuleError};
+use crate::utilities::rate_limit::{Admission, RateLimiter};
 
-/// Minimum time between two reports for the same module (5 s).
-pub const REPORT_INTERVAL_US: f64 = 5_000_000.0;
-
-struct ModuleState {
-    last_report_us: f64,
-    suppressed: u32,
-}
+/// Minimum time between two reports for the same module (5 s, in microseconds).
+pub const REPORT_INTERVAL_US: u64 = 5_000_000;
 
 /// Per-module error bookkeeping. Allocates only once a module has failed.
 #[derive(Default)]
 pub struct TickErrorReporter {
-    per_module: HashMap<String, ModuleState>,
+    per_module: HashMap<String, RateLimiter>,
 }
 
 impl TickErrorReporter {
@@ -36,28 +32,18 @@ impl TickErrorReporter {
 
     /// Records one tick error from `module` at time `now_us`. Returns `true` when a
     /// report was sent.
-    pub fn record(&mut self, module: &dyn Module, error: ModuleError, now_us: f64) -> bool {
-        match self.per_module.get_mut(module.id()) {
-            Some(state) if now_us - state.last_report_us < REPORT_INTERVAL_US => {
-                state.suppressed = state.suppressed.saturating_add(1);
-                false
-            }
-            Some(state) => {
-                let suppressed = state.suppressed;
-                state.last_report_us = now_us;
-                state.suppressed = 0;
+    pub fn record(&mut self, module: &dyn Module, error: ModuleError, now_us: u64) -> bool {
+        let limiter = match self.per_module.get_mut(module.id()) {
+            Some(limiter) => limiter,
+            None => self
+                .per_module
+                .entry(module.id().to_string())
+                .or_insert_with(|| RateLimiter::new(REPORT_INTERVAL_US)),
+        };
+        match limiter.admit(now_us) {
+            Admission::Suppress => false,
+            Admission::Admit { suppressed } => {
                 report(module, error, suppressed);
-                true
-            }
-            None => {
-                self.per_module.insert(
-                    module.id().to_string(),
-                    ModuleState {
-                        last_report_us: now_us,
-                        suppressed: 0,
-                    },
-                );
-                report(module, error, 0);
                 true
             }
         }

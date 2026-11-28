@@ -23,13 +23,22 @@ pub struct ServoPosition {
 
 impl ServoPosition {
     pub fn new(config: &ServoCapability) -> Self {
-        let offset = config.offset.clamp(config.min_angle, config.max_angle);
+        let mut normalized = config.clone();
+        if normalized.min_angle > normalized.max_angle {
+            std::mem::swap(&mut normalized.min_angle, &mut normalized.max_angle);
+        }
+        if normalized.min_pivot > normalized.max_pivot {
+            std::mem::swap(&mut normalized.min_pivot, &mut normalized.max_pivot);
+        }
+        let offset = normalized
+            .offset
+            .clamp(normalized.min_angle, normalized.max_angle);
         Self {
-            config: config.clone(),
+            min_pivot: normalized.min_pivot,
+            max_pivot: normalized.max_pivot,
+            config: normalized,
             offset,
             angle: offset,
-            min_pivot: config.min_pivot,
-            max_pivot: config.max_pivot,
             commanded: false,
         }
     }
@@ -42,7 +51,10 @@ impl ServoPosition {
         write: impl FnOnce(i32) -> Result<(), E>,
     ) -> Result<(), E> {
         let pivot = pivot.clamp(self.min_pivot, self.max_pivot);
-        let angle = (self.offset + pivot).clamp(self.config.min_angle, self.config.max_angle);
+        let angle = self
+            .offset
+            .saturating_add(pivot)
+            .clamp(self.config.min_angle, self.config.max_angle);
         write(self.pulse_for(angle))?;
         self.angle = angle;
         self.commanded = true;
@@ -76,7 +88,7 @@ impl ServoPosition {
 
     /// Where the servo is, relative to its offset.
     pub fn pivot(&self) -> i32 {
-        self.angle - self.offset
+        self.angle.saturating_sub(self.offset)
     }
 
     pub fn angle(&self) -> i32 {

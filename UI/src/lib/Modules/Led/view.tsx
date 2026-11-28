@@ -1,23 +1,14 @@
 import { ParentControlledState } from "@/components/ParentControlledState";
 import { StoreApi } from "zustand/vanilla";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useModuleCommand } from "@/hooks/use-module-command";
 import { ModuleCard } from "@/components/ModuleCard";
 import { Slider } from "@/components/ui/slider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LedModule } from "./store";
-
-export const LedView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-
-  if (!moduleId) {
-    return <div>Waiting for LED {id}...</div>;
-  }
-
-  return <RegisteredLedView moduleId={moduleId} />;
-};
 
 export const RegisteredLedView = ({ moduleId }: { moduleId: string }) => {
   const store = useModuleFront((state) => state.ModuleRegistry[moduleId]);
@@ -27,16 +18,21 @@ export const RegisteredLedView = ({ moduleId }: { moduleId: string }) => {
 
 function LedControls({ led }: { led: StoreApi<LedModule> }) {
   const hasParent = useStore(led, (state) => state.hasParent);
-
   const ledId = useStore(led, (state) => state.id);
+  const lookUpId = useStore(led, (state) => state.look_up_id);
   const value = useStore(led, (state) => state.state);
   const toggle = useStore(led, (state) => state.toggle);
   const setBrightness = useStore(led, (state) => state.setBrightness);
-  const connected = useModuleFront((state) => state.PortStat === "Connected");
+  const { connected, blockedReason, disabled, error, run } = useModuleCommand(hasParent);
+
   const [draft, setDraft] = useState(value ?? 0);
-  useEffect(() => setDraft(value ?? 0), [value]);
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setDraft(value ?? 0);
+  }, [value]);
+
   return (
-    <ModuleCard type="LED" id={ledId}>
+    <ModuleCard type="LED" name={lookUpId} id={ledId}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="telemetry-panel flex items-center justify-between">
@@ -60,29 +56,45 @@ function LedControls({ led }: { led: StoreApi<LedModule> }) {
             <span>{draft}%</span>
           </div>
           <Slider
-            aria-label={`Brightness for LED ${ledId}`}
+            thumbLabel={`Brightness for LED ${lookUpId || ledId}`}
             min={0}
             max={100}
             step={1}
             value={[draft]}
-            disabled={hasParent || !connected}
-            onValueChange={(v) => setDraft(Array.isArray(v) ? v[0] : v)}
+            disabled={disabled}
+            onValueChange={(v) => {
+              dragging.current = true;
+              setDraft(Array.isArray(v) ? v[0] : v);
+            }}
             onValueCommitted={(v) => {
-              if (!led.getState().hasParent)
-                setBrightness(Array.isArray(v) ? v[0] : v);
+              dragging.current = false;
+              const next = Array.isArray(v) ? v[0] : v;
+              setDraft(next);
+              void run(() => setBrightness(next));
             }}
           />
         </div>
         <Button
           className="w-full"
           variant="outline"
-          disabled={hasParent || !connected}
-          onClick={() => {
-            if (!led.getState().hasParent) toggle();
-          }}
+          disabled={disabled}
+          onClick={() => void run(toggle)}
         >
           Toggle LED
         </Button>
+        {!connected && (
+          <p className="text-xs text-muted-foreground">
+            Disconnected · Showing last reported brightness
+          </p>
+        )}
+        {blockedReason && (
+          <p className="text-xs text-muted-foreground">{blockedReason}</p>
+        )}
+        {error && (
+          <p role="alert" className="break-words text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </div>
     </ModuleCard>
   );

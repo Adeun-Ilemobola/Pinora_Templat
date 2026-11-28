@@ -103,21 +103,25 @@ export function resolveCellColor(
   hovered: number | null,
   colors: { normal: string; roi: string; hover: string },
 ): string {
-  if (distance){
-     return GetRangeColor(distance, colors.normal);
+  // Precedence: hover, ROI overlay, measured range (including 0 mm), then empty cell.
+  if (cell.index === hovered) {
+    return colors.hover;
   }
 
-
   if (roi) {
-    if (cell.index === hovered) return colors.hover;
     const p = cell.pivotPoint;
     if (
       p.x >= roi.min.x &&
       p.x <= roi.max.x &&
       p.y >= roi.min.y &&
       p.y <= roi.max.y
-    )
+    ) {
       return colors.roi;
+    }
+  }
+
+  if (distance !== undefined) {
+    return GetRangeColor(distance, colors.normal);
   }
 
   return colors.normal;

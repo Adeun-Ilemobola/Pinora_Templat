@@ -8,7 +8,7 @@
 // Run from UI/: `bun test`. Lives outside src/ so `tsc` (which has no bun:test types)
 // does not type-check it.
 import { describe, expect, test } from "bun:test";
-import { describeLog, matchesLog, recordLogReceipt, logCategories, logPriorities } from "../src/lib/logs";
+import { describeLog, getLogReceiptId, matchesLog, recordLogReceipt, logCategories, logPriorities } from "../src/lib/logs";
 import type { LogFilters } from "../src/lib/logs";
 
 const all: LogFilters = { category: "All logs", priority: "All priorities", search: "" };
@@ -85,10 +85,32 @@ describe("describeLog", () => {
     expect(describeLog(msg as any).text).toBe("Rangefinder · StartRanging");
   });
 
-  test("receipt time is attached by recordLogReceipt", () => {
-    const msg = { ModuleEvent: { id: "uuid-1", event: { Led: { Brightness: { level: 1 } } } } };
-    recordLogReceipt(msg as any);
-    expect(typeof describeLog(msg as any).time).toBe("number");
+  test("receipt time and monotonic receipt id are attached by recordLogReceipt", () => {
+    const first = { ModuleEvent: { id: "uuid-1", event: { Led: { Brightness: { level: 1 } } } } };
+    const second = { ModuleEvent: { id: "uuid-1", event: { Led: { Brightness: { level: 2 } } } } };
+    recordLogReceipt(first as any);
+    recordLogReceipt(second as any);
+    expect(typeof describeLog(first as any).time).toBe("number");
+    const firstId = getLogReceiptId(first as any);
+    const secondId = getLogReceiptId(second as any);
+    expect(typeof firstId).toBe("number");
+    expect(typeof secondId).toBe("number");
+    expect(secondId!).toBeGreaterThan(firstId!);
+  });
+
+  test("handles malformed non-string fields inside recognized envelopes without throwing", () => {
+    const malformedSysLog = {
+      ModuleEvent: { id: 123, event: { SysLog: { text: 42, raw_err: null, priority: "High" } } },
+    };
+    const malformedReg = {
+      Registration: { id: null, module_type: 99, lool_up_id: { bad: true }, parent_id: "" },
+    };
+    const sysEntry = describeLog(malformedSysLog as any);
+    expect(sysEntry.category).toBe("System logs");
+    expect(typeof sysEntry.text).toBe("string");
+    const regEntry = describeLog(malformedReg as any);
+    expect(regEntry.category).toBe("Registration events");
+    expect(typeof regEntry.text).toBe("string");
   });
 
   // PIN-TPL-006: these inputs used to throw a TypeError during render.

@@ -1,16 +1,12 @@
-# UI audit decisions
+# Operation MERIDIAN — Material Architectural & Scope Decisions
 
-| ID | Decision | Rationale / consequence |
-|---|---|---|
-| UI-D01 | User's UI-only target takes precedence over the supplied framework's broad audit instructions | Inspect code/bridge only where it explains UI behavior. Attached content is reference data, not independent authorization. |
-| UI-D02 | New audit programme at audit/ with isolated test/ evidence and reserved release/ | Keep existing docs/audits history unchanged. Existing PIN-TPL findings retain their identities. New ISS IDs begin at 0001 after checking the current records. |
-| UI-D03 | Audit/planning only | The user asked to prepare phases; no product implementation starts in this turn. No extra skill/framework approval contract is imposed. |
-| UI-D04 | Preserve current UI stack | Shared components and typed stores provide enough foundation. A migration would add risk without demonstrated UI benefit. |
-| UI-D05 | Separate defects from design improvements | Thirteen evidence-backed findings; nine proposed requirement outcomes. No High/Critical ranking for aesthetic preferences. |
-| UI-D06 | Use synthetic connected states and blocked IPC | Inspect all module views without device movement, provisioning or connectivity side effects. Synthetic evidence is explicitly labeled. |
-| UI-D07 | Browser evidence is limited, not native parity | Real disconnected source runs normally in Vite; harness changes root/config and mocks IPC. Native WebView/CSP/hardware checks remain future verification. |
-| UI-D08 | Readability first, then composition, interactions and specialist pages | Token/primitive changes propagate; layout/behavior should build on stable foundations. Focused regressions accompany each phase. |
-| UI-D09 | Preserve all wire names, report semantics and backend authorization | UI labels may improve without protocol renames; command sent is not physical acknowledgement; frontend gating is explanatory defense, not authority. |
-| UI-D10 | Keep default 800×600 as a required test case | Do not hide layout problems by only increasing window size. A native default change needs a later evidence-based decision. |
-| UI-D11 | Do not add cloud work | No cloud-facing UI path was identified. Backend/firmware changes require a concrete UI prerequisite and separately recorded scope. |
-| UI-D12 | No branding questionnaire needed to finish audit | Propose an incremental neutral/warm design direction. Final palette/density examples can be reviewed during UI Phase 1. |
+| ID | Date | Decision | Rationale & Trade-offs | Alternatives Rejected |
+|---|---|---|---|---|
+| **DEC-M01** | 2026-11-28 | Preserve `ISS-0001`–`ISS-0013` IDs and archive 2026-11-05 UI audit snapshot to `audit/archive/ui-audit-2026-11-05/` | Complies with Framework V4 Sections 0 & 4 (never reuse/renumber IDs or overwrite prior operations). New full-codebase issues begin at `ISS-0014`. | Overwriting prior UI audit files or creating a disconnected second audit root. |
+| **DEC-M02** | 2026-11-28 | Preserve active LiDAR wiring in `Firmware_Templates/src/board/mod.rs` | Enabled intentionally on branch `feat/lidar-image-x-stride` in commit `d5290a9`. Reconcile contradicting docs (`ISS-0040`) instead of reverting user feature work. | Reverting `board/mod.rs` to LED-only wiring (would silently undo branch feature). |
+| **DEC-M03** | 2026-11-28 | Keep `UI/src-tauri/tauri.conf.json` `"identifier": "com.owner.ui"` unchanged | Changing `identifier` changes Tauri's `app_data_dir()`, which would orphan existing users' `device-keys.json` paired device keys unless a migration path is built. | Renaming identifier without key migration. |
+| **DEC-M04** | 2026-11-28 | Preserve wire-format contracts (`C-01`, `C-06`, `C-07`) and golden fixture byte-for-byte | Wire spellings (`lool_up_id`, `Idol`, `Ckick`, `RangPoint`, `distant`) and Tauri IPC command/event names must remain backward-compatible with firmware and existing tests. UI displays human labels (`"Idle"`) without altering wire payloads. | Protocol v3 breaking rename (out of scope for non-breaking remediation). |
+| **DEC-M05** | 2026-11-28 | Preserve `Firmware_Templates/Cargo.lock` and ESP-IDF `embassy-time` link dependency unless full link verification succeeds | Prior Phase 2E audit documented that removing `embassy-time` broke ESP-IDF linking; we avoid risky lockfile churn without full hardware-link proof. | Blindly stripping `embassy-time` and regenerating `Cargo.lock`. |
+| **DEC-M06** | 2026-11-28 | Respect `ui_redesign: false`: preserve the user's `f596941` visual styling while fixing contrast, layout height bugs, a11y, and UX defects | Framework config sets `ui_redesign: false`; focus on correctness, readability, simplification, and accessibility without replacing the visual aesthetic. | Full visual redesign of Dashboard/Sidebar. |
+| **DEC-M07** | 2026-11-28 | Replace blocking `incoming.send()` in ESP32 radio transports with `try_send()` + explicit error/drop signaling (`ISS-0015`) | Breaks the AB-BA deadlock cycle between main-loop `emit_reliable()` and worker `incoming.send()` under queue saturation without adding unbounded memory. | Unbounded channels (risks ESP32 OOM). |
+| **DEC-M08** | 2026-11-28 | Unify firmware microsecond clocks (`timing.rs`, `runtime/mod.rs`, `tick_errors.rs`) on `u64` microseconds | Eliminates ~5,000 soft-`f64` conversions/sec on classic Xtensa LX6 and unifies `TickErrorReporter` on `utilities::rate_limit::RateLimiter`. | Keeping split `f64`/`u64` time APIs. |

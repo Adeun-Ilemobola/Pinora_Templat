@@ -3,18 +3,9 @@ import { StoreApi } from "zustand/vanilla";
 import { ModuleCard } from "@/components/ModuleCard";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useModuleCommand } from "@/hooks/use-module-command";
 import { PivotSlider } from "@/components/PivotSlider";
 import { ServoModule } from "./store";
-
-export const ServoView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-
-  if (!moduleId) {
-    return <div>Waiting for Servo {id}...</div>;
-  }
-
-  return <RegisteredServoView moduleId={moduleId} />;
-};
 
 export const RegisteredServoView = ({ moduleId }: { moduleId: string }) => {
   const store = useModuleFront((state) => state.ModuleRegistry[moduleId]);
@@ -25,11 +16,13 @@ export const RegisteredServoView = ({ moduleId }: { moduleId: string }) => {
 function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
   const hasParent = useStore(servo, (s) => s.hasParent);
   const servoId = useStore(servo, (state) => state.id);
+  const lookUpId = useStore(servo, (state) => state.look_up_id);
   const state = useStore(servo, (state) => state.state);
   const setAngle = useStore(servo, (state) => state.setAngle);
-  const connected = useModuleFront((state) => state.PortStat === "Connected");
+  const { connected, blockedReason, disabled, error, run } = useModuleCommand(hasParent);
+
   return (
-    <ModuleCard type="Servo" id={servoId}>
+    <ModuleCard type="Servo" name={lookUpId} id={servoId}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="telemetry-panel">
@@ -38,7 +31,9 @@ function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
           </p>
           <p className="telemetry-value mt-2 break-words font-heading text-4xl font-light tabular-nums">
             {state.Angle === null ? "Not reported" : state.Angle.toFixed(1)}
-            <span className="ml-1 text-xl text-muted-foreground">°</span>
+            {state.Angle !== null && (
+              <span className="ml-1 text-xl text-muted-foreground">°</span>
+            )}
           </p>
         </div>
         <PivotSlider
@@ -48,10 +43,8 @@ function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
           max={90}
           pivot={0}
           step={1}
-          onValueChange={(angle) => {
-            if (!servo.getState().hasParent) setAngle(angle);
-          }}
-          disabled={hasParent || !connected}
+          onValueChange={(angle) => void run(() => setAngle(angle))}
+          disabled={disabled}
           formatValue={(value) => `${value}°`}
           showValue
         />
@@ -61,10 +54,15 @@ function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
           <span>+90°</span>
         </div>
         <p className="text-xs text-muted-foreground">
-          {connected
-            ? "Angle updates when the device reports."
-            : "Disconnected · Showing last reported angle"}
+          {!connected
+            ? "Disconnected · Showing last reported angle"
+            : blockedReason ?? "Angle updates when the device reports."}
         </p>
+        {error && (
+          <p role="alert" className="break-words text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </div>
     </ModuleCard>
   );

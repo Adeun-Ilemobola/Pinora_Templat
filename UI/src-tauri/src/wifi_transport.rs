@@ -31,10 +31,12 @@ use std::{
 };
 use tauri::AppHandle;
 
-use crate::auth_link::{random_nonce, AuthLink, LinkKind, Outcome, AUTH_EVENT};
+use crate::auth_link::{
+    dispatch_outcomes, emit_auth_events, random_nonce, AuthLink, LinkKind, AUTH_EVENT,
+};
 use crate::device_keys::DeviceKeys;
 use crate::events::{emit_serialized, EventSink};
-use crate::line_classifier::{classify, ComLine};
+use crate::line_classifier::{classify, ComLine, PROTOCOL_EVENT};
 
 /// Total time a peer has to send a valid token line.
 #[cfg(not(test))]
@@ -131,8 +133,8 @@ impl WifiTransport {
 
     pub fn status(&self) -> WifiListenerStatus {
         WifiListenerStatus {
-            listening: self.running.load(Ordering::Relaxed),
-            connected: self.connected.load(Ordering::Relaxed),
+            listening: self.running.load(Ordering::Acquire),
+            connected: self.connected.load(Ordering::Acquire),
             port: self.port,
         }
     }
@@ -154,10 +156,9 @@ impl WifiTransport {
             .ok_or_else(|| "No authenticated Wi-Fi device".to_string())?;
         let line = session.auth.outgoing(data)?;
         if let Err(error) = session.writer.write_all(line.as_bytes()) {
-            if let Some(session) = slot.take() {
-                let _ = session.writer.shutdown(Shutdown::Both);
-            }
-            self.connected.store(false, Ordering::Relaxed);
+            // Shut down the socket without removing `slot` so `serve_peer` wakes up,
+            // clears the session, sets `connected = false`, and emits `Disconnected`.
+            let _ = session.writer.shutdown(Shutdown::Both);
             return Err(error.to_string());
         }
         Ok(())
@@ -165,8 +166,8 @@ impl WifiTransport {
 
     pub fn stop(&mut self) {
         // Closing the current connection wakes its reader while the listener shuts down.
-        self.running.store(false, Ordering::Relaxed);
-        self.connected.store(false, Ordering::Relaxed);
+        self.running.store(false, Ordering::Release);
+        self.connected.store(false, Ordering::Release);
         if let Ok(mut slot) = self.current.lock() {
             if let Some(session) = slot.take() {
                 let _ = session.writer.shutdown(Shutdown::Both);
@@ -194,9 +195,18 @@ struct Shared<S> {
     pending: Arc<AtomicUsize>,
 }
 
+/// Decrements `pending` on drop even if authentication unwinds or returns early.
+struct PendingGuard(Arc<AtomicUsize>);
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn accept_loop<S: EventSink>(listener: TcpListener, shared: Shared<S>) {
     let mut next_id = 0u64;
-    while shared.running.load(Ordering::Relaxed) {
+    while shared.running.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 if shared.pending.load(Ordering::SeqCst) >= MAX_PENDING_AUTH {
@@ -232,15 +242,14 @@ fn serve_peer<S: EventSink>(
     id: u64,
     shared: Shared<S>,
 ) {
-    let authenticated = stream
-        .set_nonblocking(false)
-        .and_then(|()| authenticate(&mut stream, Instant::now() + AUTH_DEADLINE));
-    shared.pending.fetch_sub(1, Ordering::SeqCst);
+    let authenticated = {
+        let _guard = PendingGuard(Arc::clone(&shared.pending));
+        stream
+            .set_nonblocking(false)
+            .and_then(|()| authenticate(&mut stream, Instant::now() + AUTH_DEADLINE))
+    };
     if let Err(error) = authenticated {
         log::warn!("Wi-Fi authentication failed for {peer}: {error}");
-        return;
-    }
-    if !shared.running.load(Ordering::Relaxed) {
         return;
     }
     let (Ok(writer), Ok(())) = (
@@ -250,37 +259,65 @@ fn serve_peer<S: EventSink>(
         log::warn!("Could not configure the Wi-Fi stream for {peer}");
         return;
     };
+    let nonce = match random_nonce() {
+        Ok(nonce) => nonce,
+        Err(error) => {
+            log::error!("Could not generate a nonce for {peer}: {error}");
+            return;
+        }
+    };
 
-    let status = {
+    let installed: Result<AuthStatus, bool> = {
         let Ok(mut slot) = shared.current.lock() else {
             return;
         };
-        if let Some(old) = slot.take() {
+        // Re-check inside `current` lock so `stop()` cannot race with installation.
+        if !shared.running.load(Ordering::Acquire) {
+            return;
+        }
+        let replaced_old = if let Some(old) = slot.take() {
             log::info!("A newly authenticated device replaces the previous Wi-Fi connection");
             let _ = old.writer.shutdown(Shutdown::Both);
-        }
+            true
+        } else {
+            false
+        };
         let mut session = Session {
             id,
             writer,
             auth: AuthLink::new(LinkKind::Wifi),
         };
-        match random_nonce() {
-            Ok(nonce) => {
-                if let Some(begin) = session.auth.begin(nonce) {
-                    if let Err(error) = session.writer.write_all(begin.as_bytes()) {
-                        log::warn!("Could not start authentication with {peer}: {error}");
-                        return;
-                    }
-                }
+        if let Some(begin) = session.auth.begin(nonce) {
+            if let Err(error) = session.writer.write_all(begin.as_bytes()) {
+                log::warn!("Could not start authentication with {peer}: {error}");
+                Err(replaced_old)
+            } else {
+                let status = session.auth.status();
+                *slot = Some(session);
+                Ok(status)
             }
-            Err(error) => log::error!("Could not generate a nonce: {error}"),
+        } else {
+            let status = session.auth.status();
+            *slot = Some(session);
+            Ok(status)
         }
-        let status = session.auth.status();
-        *slot = Some(session);
-        status
     };
 
-    shared.connected.store(true, Ordering::Relaxed);
+    let status = match installed {
+        Ok(status) => status,
+        Err(replaced_old) => {
+            if replaced_old {
+                shared.connected.store(false, Ordering::Release);
+                shared
+                    .sink
+                    .emit_text("wifiConnection", "Disconnected".to_string());
+                emit_serialized(&shared.sink, AUTH_EVENT, &AuthStatus::Idle);
+            }
+            return;
+        }
+    };
+
+    shared.connected.store(true, Ordering::Release);
     log::info!("ESP32 connected: {peer}");
     shared
         .sink
@@ -297,11 +334,12 @@ fn serve_peer<S: EventSink>(
         _ => false,
     };
     if still_current {
-        shared.connected.store(false, Ordering::Relaxed);
+        shared.connected.store(false, Ordering::Release);
         log::info!("ESP32 disconnected");
         shared
             .sink
             .emit_text("wifiConnection", "Disconnected".to_string());
+        emit_serialized(&shared.sink, AUTH_EVENT, &AuthStatus::Idle);
     }
 }
 
@@ -319,7 +357,11 @@ fn authenticate(stream: &mut TcpStream, deadline: Instant) -> io::Result<()> {
             ));
         }
         stream.set_read_timeout(Some(remaining))?;
-        let count = stream.read(&mut buffer)?;
+        let count = match stream.read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
         if count == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -362,7 +404,7 @@ fn read_messages<S: EventSink>(stream: &mut TcpStream, id: u64, shared: &Shared<
     // TCP can split or merge JSON lines; validate each complete protocol message.
     let mut framer = LineFramer::new(MAX_LINE_BYTES);
     let mut buffer = [0u8; 1024];
-    while shared.running.load(Ordering::Relaxed) {
+    while shared.running.load(Ordering::Acquire) {
         match stream.read(&mut buffer) {
             Ok(0) => return,
             Ok(count) => {
@@ -375,7 +417,7 @@ fn read_messages<S: EventSink>(stream: &mut TcpStream, id: u64, shared: &Shared<
                         }
                     };
                     match classify(&line) {
-                        ComLine::Protocol(text) => shared.sink.emit_text("espState", text),
+                        ComLine::Protocol(text) => shared.sink.emit_text(PROTOCOL_EVENT, text),
                         ComLine::Auth(message) => handle_auth(message, id, shared),
                         ComLine::Console(_) => {
                             log::warn!("Invalid Pinora message on Wi-Fi connection")
@@ -398,30 +440,23 @@ fn read_messages<S: EventSink>(stream: &mut TcpStream, id: u64, shared: &Shared<
     }
 }
 
-/// Lock order: session slot, then keys.
+/// Lock order: session slot, then keys. Events are emitted after dropping locks.
 fn handle_auth<S: EventSink>(message: pinora_protocol::AuthMessage, id: u64, shared: &Shared<S>) {
-    let Ok(mut slot) = shared.current.lock() else {
-        return;
+    let events = {
+        let Ok(mut slot) = shared.current.lock() else {
+            return;
+        };
+        // A replaced connection's late messages are ignored.
+        let Some(session) = slot.as_mut().filter(|session| session.id == id) else {
+            return;
+        };
+        let outcomes = match shared.keys.lock() {
+            Ok(mut keys) => session.auth.on_auth_message(message, &mut keys),
+            Err(_) => return,
+        };
+        dispatch_outcomes(outcomes, |reply| session.writer.write_all(reply.as_bytes()))
     };
-    // A replaced connection's late messages are ignored.
-    let Some(session) = slot.as_mut().filter(|session| session.id == id) else {
-        return;
-    };
-    let outcomes = match shared.keys.lock() {
-        Ok(mut keys) => session.auth.on_auth_message(message, &mut keys),
-        Err(_) => return,
-    };
-    for outcome in outcomes {
-        match outcome {
-            Outcome::Reply(reply) => {
-                if let Err(error) = session.writer.write_all(reply.as_bytes()) {
-                    log::warn!("Could not answer the device: {error}");
-                }
-            }
-            Outcome::Status(status) => emit_serialized(&shared.sink, AUTH_EVENT, &status),
-            Outcome::Pairing(event) => emit_serialized(&shared.sink, AUTH_EVENT, &event),
-        }
-    }
+    emit_auth_events(&shared.sink, events);
 }
 
 #[cfg(test)]
@@ -632,5 +667,33 @@ mod tests {
             }),
         );
         recorder.wait_for("deviceAuth", "Unprovisioned");
+    }
+
+    #[test]
+    fn closing_the_peer_emits_disconnected_and_clears_connected() {
+        let (transport, recorder, port) = listener(DeviceKeys::default());
+        let (stream, mut reader) = device(port, &good_token());
+        assert_eq!(read_line(&mut reader), "PINORA-AUTH OK\n");
+        let _ = read_line(&mut reader); // AuthBegin
+        recorder.wait_for("wifiConnection", "Connected");
+
+        drop(reader);
+        drop(stream);
+        recorder.wait_for("wifiConnection", "Disconnected");
+        assert!(!transport.status().connected);
+    }
+
+    #[test]
+    fn stopped_listener_does_not_accept_or_report_connected() {
+        let (mut transport, recorder, port) = listener(DeviceKeys::default());
+        transport.stop();
+        assert!(!transport.status().listening);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        assert!(!recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(e, p)| e == "wifiConnection" && p == "Connected"));
     }
 }

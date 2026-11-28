@@ -659,7 +659,7 @@ fn wire_format_matches_golden() {
     let rendered = render(&cases.actual);
     let path = golden_path();
 
-    if std::env::var_os("PINORA_BLESS").is_some() {
+    if std::env::var("PINORA_BLESS").as_deref() == Ok("1") {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &rendered).unwrap();
         return;

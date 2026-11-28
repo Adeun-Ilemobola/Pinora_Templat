@@ -1,18 +1,13 @@
 import { ParentControlledState } from "@/components/ParentControlledState";
 import { Badge } from "@/components/ui/badge";
-import { useEffect, useState } from "react";
 import { Radio } from "lucide-react";
 import { type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useActivityFlash } from "@/hooks/use-activity-flash";
 import { ModuleCard } from "@/components/ModuleCard";
 import { RemoteReceiverModule } from "./store";
 
-export const RemoteReceiverView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-  if (!moduleId) return <div>Waiting for RemoteReceiver {id}...</div>;
-  return <RegisteredRemoteReceiverView moduleId={moduleId} />;
-};
 export const RegisteredRemoteReceiverView = ({
   moduleId,
 }: {
@@ -26,6 +21,7 @@ export const RegisteredRemoteReceiverView = ({
     />
   );
 };
+
 function RemoteReceiverControls({
   moduleStore,
 }: {
@@ -33,22 +29,12 @@ function RemoteReceiverControls({
 }) {
   const hasParent = useStore(moduleStore, (s) => s.hasParent);
   const id = useStore(moduleStore, (s) => s.id);
+  const lookUpId = useStore(moduleStore, (s) => s.look_up_id);
   const state = useStore(moduleStore, (s) => s.state);
-  const [active, setActive] = useState(false);
-  useEffect(
-    () =>
-      moduleStore.subscribe((next, previous) => {
-        if (next.state !== previous.state) setActive(true);
-      }),
-    [moduleStore],
-  );
-  useEffect(() => {
-    if (!active) return;
-    const timer = setTimeout(() => setActive(false), 400);
-    return () => clearTimeout(timer);
-  }, [active, state]);
+  const active = useActivityFlash(state.clickCount);
+
   return (
-    <ModuleCard type="Remote receiver" id={id}>
+    <ModuleCard type="Remote receiver" name={lookUpId} id={id}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="flex items-center justify-between gap-3">

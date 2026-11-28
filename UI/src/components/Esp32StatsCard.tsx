@@ -25,7 +25,7 @@ export function Esp32StatsCard() {
   const duplicates = useModuleFront((s) => s.DuplicateLookUpIds);
   const version = info ? protocolVersionOf(info) : null;
   return (
-    <Card className="h-full min-h-72">
+    <Card className="h-full">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Cpu className="size-4 text-muted-foreground" />
@@ -63,8 +63,8 @@ export function Esp32StatsCard() {
             {duplicates.length > 0 && (
               <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                Several modules share a lookup name ({duplicates.join(", ")}); only one of
-                each is shown.
+                Several modules share a lookup name ({duplicates.join(", ")}); lookup-based
+                links resolve to the most recently registered module.
               </p>
             )}
             <dl className="grid grid-cols-2 gap-3">

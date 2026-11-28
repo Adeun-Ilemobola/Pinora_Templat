@@ -1,7 +1,6 @@
 //! Shared peripherals that several modules use at once: the LEDC timer and the I²C
 //! bus (plus the PCA9685 PWM expander once servos are re-enabled).
 
-use anyhow::Ok;
 use embedded_hal_bus::i2c::RcDevice;
 use embedded_hal_compat::Reverse;
 use esp_idf_svc::hal::i2c::I2cDriver;

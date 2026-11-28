@@ -89,8 +89,30 @@ describe("rejection", () => {
     ).toBe(false);
   });
 
-  test("out-of-range values are rejected", () => {
+  test("out-of-range and non-integer values are rejected", () => {
     const step = { id: "u", command: { Lidar: { SetStep: { step: 0 } } } };
     expect(IncomingCommandSchema.safeParse(step).success).toBe(false);
+    expect(
+      IncomingCommandSchema.safeParse({ id: "u", command: { Led: { SetState: { state: 12.5 } } } }).success,
+    ).toBe(false);
+    expect(
+      IncomingCommandSchema.safeParse({ id: "u", command: { Led: { SetState: { state: -1 } } } }).success,
+    ).toBe(false);
+    expect(
+      IncomingCommandSchema.safeParse({ id: "u", command: { Servo: { SetAngle: { angle: 45.5 } } } }).success,
+    ).toBe(false);
+    expect(
+      IncomingCommandSchema.safeParse({ id: "u", command: { Lidar: { SetStep: { step: 2.5 } } } }).success,
+    ).toBe(false);
+  });
+
+  test("incoming LiDAR wire points outside [-90, 90] still parse without dropping the message", () => {
+    const msg = {
+      ModuleEvent: {
+        id: "lidar-1",
+        event: { Lidar: { Target: { point: { x: 120, y: -120 } } } },
+      },
+    };
+    expect(ProtocolMessageSchema.safeParse(msg).success).toBe(true);
   });
 });

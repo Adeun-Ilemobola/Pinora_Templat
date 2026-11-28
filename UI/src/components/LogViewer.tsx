@@ -7,6 +7,7 @@ import type { LogPriority } from "@/lib/protocol/event";
 import {
   describeLog,
   exportLogs,
+  getLogReceiptId,
   LOG_CAPACITY,
   matchesLog,
   logCategories,
@@ -112,31 +113,38 @@ export function LogViewer() {
   const [filters, setFilters] = useState<LogFilters>(defaults);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Keep original positions for stable row identity; filtering never edits history.
-  const visible = useMemo(
-    () =>
-      logs.flatMap((message, index) =>
-        matchesLog(message, filters)
-          ? [
-              {
-                message,
-                index,
-              },
-            ]
-          : [],
-      ),
-    [logs, filters],
-  );
-
   const active =
     filters.category !== defaults.category ||
     filters.priority !== defaults.priority ||
     !!filters.search.trim();
 
+  // Keep stable receipt IDs across 5,000-entry rollover; short-circuit when no filter is active.
+  const visible = useMemo(() => {
+    if (!active) {
+      return logs.map((message, index) => ({
+        message,
+        index,
+        receiptId: getLogReceiptId(message, index),
+      }));
+    }
+    const matched: { message: ProtocolMessage; index: number; receiptId: number }[] = [];
+    for (let index = 0; index < logs.length; index += 1) {
+      const message = logs[index];
+      if (matchesLog(message, filters)) {
+        matched.push({
+          message,
+          index,
+          receiptId: getLogReceiptId(message, index),
+        });
+      }
+    }
+    return matched;
+  }, [logs, filters, active]);
+
   const virtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollRef.current,
-    getItemKey: (index) => visible[index].index,
+    getItemKey: (index) => visible[index].receiptId,
     estimateSize: () => 126,
     overscan: 6,
   });
@@ -257,7 +265,7 @@ export function LogViewer() {
               link.href = url;
               link.download = `pinora-logs-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
               link.click();
-              URL.revokeObjectURL(url);
+              window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
             }}
           >
             Export

@@ -15,7 +15,7 @@ pub struct Point {
     pub y: i32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ScanState {
     /// Misspelling kept on the wire (C-01); `Idle` is accepted on input.
     #[serde(alias = "Idle")]

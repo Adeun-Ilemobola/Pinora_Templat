@@ -10,12 +10,14 @@
 //! Pure: no I/O, so it is unit-tested.
 
 use pinora_protocol::auth::{AuthStatus, ClientSession, NONCE_BYTES};
+use pinora_protocol::framing::encode_line;
 use pinora_protocol::{
     AuthMessage, IncomingCommand, ModuleCommand, SystemCommand, SYSTEM_COMMAND_ID,
 };
 use serde::Serialize;
 
 use crate::device_keys::DeviceKeys;
+use crate::events::{emit_serialized, EventSink};
 
 /// A fresh handshake nonce from the operating system's RNG.
 pub(crate) fn random_nonce() -> Result<[u8; NONCE_BYTES], String> {
@@ -54,16 +56,53 @@ pub(crate) enum Outcome {
     Pairing(PairingEvent),
 }
 
+/// WebView `deviceAuth` event deferred until transport locks are dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum AuthEvent {
+    Status(AuthStatus),
+    Pairing(PairingEvent),
+}
+
+/// Writes `Outcome::Reply` frames through `write_reply` while collecting UI events
+/// so callers can emit them after releasing transport locks.
+pub(crate) fn dispatch_outcomes(
+    outcomes: Vec<Outcome>,
+    mut write_reply: impl FnMut(&str) -> std::io::Result<()>,
+) -> Vec<AuthEvent> {
+    let mut events = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            Outcome::Reply(reply) => {
+                if let Err(error) = write_reply(&reply) {
+                    log::warn!("Could not answer the device: {error}");
+                }
+            }
+            Outcome::Status(status) => events.push(AuthEvent::Status(status)),
+            Outcome::Pairing(event) => events.push(AuthEvent::Pairing(event)),
+        }
+    }
+    events
+}
+
+/// Emits collected `deviceAuth` events to `sink`.
+pub(crate) fn emit_auth_events<S: EventSink>(sink: &S, events: Vec<AuthEvent>) {
+    for event in events {
+        match event {
+            AuthEvent::Status(status) => emit_serialized(sink, AUTH_EVENT, &status),
+            AuthEvent::Pairing(pairing) => emit_serialized(sink, AUTH_EVENT, &pairing),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct AuthLink {
     kind: LinkKind,
     session: ClientSession,
 }
 
-fn line_of<T: Serialize>(value: &T) -> String {
-    let mut line = serde_json::to_string(value).expect("protocol types serialize");
-    line.push('\n');
-    line
+fn encode_protocol_line<T: Serialize>(value: &T) -> Result<String, String> {
+    let bytes = encode_line(value).map_err(|error| error.to_string())?;
+    String::from_utf8(bytes).map_err(|error| error.to_string())
 }
 
 fn system(command: SystemCommand) -> IncomingCommand {
@@ -87,18 +126,20 @@ impl AuthLink {
 
     /// The `AuthBegin` line for a radio link; `None` for USB serial.
     pub(crate) fn begin(&mut self, nonce: [u8; NONCE_BYTES]) -> Option<String> {
-        (self.kind != LinkKind::UsbSerial).then(|| line_of(&self.session.begin(nonce)))
+        (self.kind != LinkKind::UsbSerial)
+            .then(|| encode_protocol_line(&self.session.begin(nonce)).ok())
+            .flatten()
     }
 
     /// The pairing request lines; USB serial links only.
     pub(crate) fn provision_line(&self) -> Result<String, String> {
         self.require_usb()?;
-        Ok(line_of(&system(SystemCommand::ProvisionKey {})))
+        encode_protocol_line(&system(SystemCommand::ProvisionKey {}))
     }
 
     pub(crate) fn clear_line(&self) -> Result<String, String> {
         self.require_usb()?;
-        Ok(line_of(&system(SystemCommand::ClearKey {})))
+        encode_protocol_line(&system(SystemCommand::ClearKey {}))
     }
 
     fn require_usb(&self) -> Result<(), String> {
@@ -135,11 +176,18 @@ impl AuthLink {
                     Err(reason) => PairingEvent::PairingFailed { reason },
                 })]
             }
-            (AuthMessage::Result { reason, .. }, LinkKind::UsbSerial) => {
+            (
+                AuthMessage::Result {
+                    authenticated: false,
+                    reason,
+                },
+                LinkKind::UsbSerial,
+            ) => {
                 vec![Outcome::Pairing(PairingEvent::PairingFailed {
                     reason: reason.clone(),
                 })]
             }
+            (_, LinkKind::UsbSerial) => Vec::new(),
             (AuthMessage::Key { .. } | AuthMessage::KeyCleared { .. }, _) => {
                 // A key must never travel over a radio link; never store one from there.
                 log::warn!("Ignoring a key message received over a radio link");
@@ -152,7 +200,8 @@ impl AuthLink {
                     .on_message(&message, |device_id| keys.get(device_id));
                 let after = self.session.status();
                 let mut outcomes: Vec<Outcome> = reply
-                    .map(|command| Outcome::Reply(line_of(&command)))
+                    .and_then(|command| encode_protocol_line(&command).ok())
+                    .map(Outcome::Reply)
                     .into_iter()
                     .collect();
                 if after != before {
@@ -174,10 +223,10 @@ impl AuthLink {
                 return Err("This system command is reserved for the desktop backend".into());
             }
         }
-        Ok(match self.session.sign(&command) {
-            Some(signed) => line_of(&signed),
-            None => line_of(&command),
-        })
+        match self.session.sign(&command) {
+            Some(signed) => encode_protocol_line(&signed),
+            None => encode_protocol_line(&command),
+        }
     }
 }
 
@@ -315,5 +364,14 @@ mod tests {
             .outgoing(r#"{"id":"SSI","command":{"System":{"AuthResponse":{"proof":"00"}}}}"#)
             .is_err());
         assert!(link.outgoing("not json").is_err());
+    }
+
+    #[test]
+    fn oversized_outgoing_command_is_rejected() {
+        let mut link = AuthLink::new(LinkKind::Bluetooth);
+        let huge_id = "a".repeat(pinora_protocol::framing::MAX_LINE_BYTES);
+        let data = format!(r#"{{"id":"{huge_id}","command":{{"Led":{{"Toggle":{{}}}}}}}}"#);
+        let err = link.outgoing(&data).unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
     }
 }

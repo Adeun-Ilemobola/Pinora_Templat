@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "pinora-hardware-probe"
-version = "0.1.0"
+version = "0.8.0-alpha"
 dependencies = [
  "getrandom",
  "pinora-protocol",

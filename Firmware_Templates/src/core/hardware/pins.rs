@@ -1,14 +1,12 @@
-//! Thin GPIO wrappers that remember their pin number.
+//! Thin GPIO input/output wrappers.
 
-use anyhow::Ok;
-use esp_idf_svc::hal::gpio::*;
+use esp_idf_svc::hal::gpio::{Input, InputPin, Level, Output, OutputPin, PinDriver, Pull};
 
 pub struct OutputPinCore<'d> {
-    pin_number: u8,
     driver: PinDriver<'d, Output>,
 }
+
 pub struct InputPinCore<'d> {
-    pin_number: u8,
     driver: PinDriver<'d, Input>,
 }
 
@@ -17,23 +15,13 @@ impl<'d> InputPinCore<'d> {
     where
         T: InputPin + 'd,
     {
-        let pin_number = pin.pin() as u8;
-        let driver = PinDriver::input(pin, pull_mode)?;
-
-        Ok(Self { pin_number, driver })
-    }
-    pub fn pin_number(&self) -> u8 {
-        self.pin_number
+        Ok(Self {
+            driver: PinDriver::input(pin, pull_mode)?,
+        })
     }
 
-    pub fn high(&self) -> anyhow::Result<bool> {
-        Ok(self.driver.is_high())
-    }
-    pub fn low(&self) -> anyhow::Result<bool> {
-        Ok(self.driver.is_low())
-    }
-    pub fn now(&self) -> anyhow::Result<Level> {
-        Ok(self.driver.get_level().clone())
+    pub fn now(&self) -> Level {
+        self.driver.get_level()
     }
 }
 
@@ -42,13 +30,9 @@ impl<'d> OutputPinCore<'d> {
     where
         T: OutputPin + 'd,
     {
-        let pin_number = pin.pin() as u8;
-        let driver = PinDriver::output(pin)?;
-        Ok(Self { pin_number, driver })
-    }
-
-    pub fn pin_number(&self) -> u8 {
-        self.pin_number
+        Ok(Self {
+            driver: PinDriver::output(pin)?,
+        })
     }
 
     pub fn set_state(&mut self, state: bool) -> anyhow::Result<()> {
@@ -57,9 +41,9 @@ impl<'d> OutputPinCore<'d> {
         } else {
             self.driver.set_low()?;
         }
-
         Ok(())
     }
+
     pub fn high(&mut self) -> anyhow::Result<()> {
         self.driver.set_high()?;
         Ok(())
@@ -67,11 +51,6 @@ impl<'d> OutputPinCore<'d> {
 
     pub fn low(&mut self) -> anyhow::Result<()> {
         self.driver.set_low()?;
-        Ok(())
-    }
-
-    pub fn toggle(&mut self) -> anyhow::Result<()> {
-        self.driver.toggle()?;
         Ok(())
     }
 }

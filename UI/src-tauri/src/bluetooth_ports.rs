@@ -6,39 +6,60 @@
 //! run off the main thread, and the result is cached for [`CACHE_TTL`], so connecting
 //! right after a refresh does not run the query again.
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::sync::Mutex;
+#[cfg(any(windows, test))]
 use std::time::{Duration, Instant};
 
+/// Win32 process creation flag preventing a visible console window flash in GUI builds.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// How long a port list stays valid.
+#[cfg(any(windows, test))]
 pub(crate) const CACHE_TTL: Duration = Duration::from_secs(10);
 
 /// A time-limited cache of one value (pure, so it is unit-tested).
+#[cfg(any(windows, test))]
 #[derive(Debug)]
 pub(crate) struct Cache<T> {
     entry: Option<(Instant, T)>,
     ttl: Duration,
 }
 
+#[cfg(any(windows, test))]
 impl<T: Clone> Cache<T> {
     pub(crate) const fn new(ttl: Duration) -> Self {
         Self { entry: None, ttl }
     }
 
     /// The cached value if it is younger than the TTL, otherwise `fetch()`'s value
-    /// (which is cached when it succeeds).
-    pub(crate) fn get_or_fetch<E>(
+    /// (which is stamped with `clock()` *after* `fetch()` succeeds).
+    pub(crate) fn get_or_fetch_with_clock<E>(
         &mut self,
-        now: Instant,
+        mut clock: impl FnMut() -> Instant,
         fetch: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        let now = clock();
         if let Some((at, value)) = &self.entry {
             if now.duration_since(*at) < self.ttl {
                 return Ok(value.clone());
             }
         }
         let value = fetch()?;
-        self.entry = Some((now, value.clone()));
+        self.entry = Some((clock(), value.clone()));
         Ok(value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn get_or_fetch<E>(
+        &mut self,
+        now: Instant,
+        fetch: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.get_or_fetch_with_clock(|| now, fetch)
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -46,6 +67,7 @@ impl<T: Clone> Cache<T> {
     }
 }
 
+#[cfg(windows)]
 static PORTS: Mutex<Cache<Vec<String>>> = Mutex::new(Cache::new(CACHE_TTL));
 
 /// Outgoing Bluetooth COM ports, from the cache when it is fresh. `refresh` forces a
@@ -56,13 +78,14 @@ pub(crate) fn windows_bluetooth_ports(refresh: bool) -> Result<Vec<String>, Stri
     if refresh {
         cache.invalidate();
     }
-    cache.get_or_fetch(Instant::now(), query_windows_bluetooth_ports)
+    cache.get_or_fetch_with_clock(Instant::now, query_windows_bluetooth_ports)
 }
 
 #[cfg(windows)]
 fn query_windows_bluetooth_ports() -> Result<Vec<String>, String> {
     // BTHENUM identifies Bluetooth serial ports; LOCALMFG&0000 is the incoming listener.
     let output = std::process::Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["-NoProfile", "-NonInteractive", "-Command",
             "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_SerialPort | Where-Object { $_.PNPDeviceID -like 'BTHENUM\\*' -and $_.PNPDeviceID -notmatch '_LOCALMFG&0000\\\\' } | Select-Object -ExpandProperty DeviceID"])
         .output()

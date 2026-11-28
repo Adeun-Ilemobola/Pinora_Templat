@@ -8,7 +8,9 @@ use pinora_protocol::{
 
 pub use pinora_protocol::module::buttonmodule::ButtonEvent;
 
-static BUTTON_MODULE_MAX_TIME: u64 = 30; // Maximum time in milliseconds to consider a button press valid
+/// Minimum continuous duration (ms) a pin level must remain stable before committing.
+const DEBOUNCE_MS: u64 = 30;
+
 pub struct ButtonModule<'d> {
     core: ModuleCore,
     state: Level,      // debounced/committed level
@@ -22,6 +24,7 @@ impl<'d> ButtonModule<'d> {
     pub fn new<T>(
         pin: T,
         lookup_name: String,
+        parent_id: Option<String>,
         sender: TransportEmitter,
     ) -> anyhow::Result<ButtonModule<'d>>
     where
@@ -29,9 +32,9 @@ impl<'d> ButtonModule<'d> {
     {
         let pin_driver = InputPinCore::new(pin, Pull::Up)?;
         // Start from the real level, so a button held at boot is not a click.
-        let level = pin_driver.now()?;
+        let level = pin_driver.now();
         let buttonmodule = ButtonModule {
-            core: ModuleCore::new(ModuleType::Button, &lookup_name, None, sender),
+            core: ModuleCore::new(ModuleType::Button, &lookup_name, parent_id, sender),
             state: level,
             pin_driver,
             last_state: level,
@@ -41,21 +44,22 @@ impl<'d> ButtonModule<'d> {
 
         Ok(buttonmodule)
     }
-    pub fn update_state(&mut self) -> anyhow::Result<()> {
-        let current_state = self.pin_driver.now()?;
+
+    pub fn update_state(&mut self) {
+        let current_state = self.pin_driver.now();
         let now = std::time::Instant::now();
 
         if current_state != self.last_state {
             self.last_state = current_state;
             self.last_change_time = now;
         }
-        if now.duration_since(self.last_change_time).as_millis() >= BUTTON_MODULE_MAX_TIME as u128 {
+        if now.duration_since(self.last_change_time).as_millis() >= u128::from(DEBOUNCE_MS) {
             self.state = self.last_state;
         }
-        Ok(())
     }
-    pub fn poll(&mut self) -> anyhow::Result<bool> {
-        self.update_state()?;
+
+    pub fn poll(&mut self) -> bool {
+        self.update_state();
 
         if self.state != self.prev_state {
             let pressed = self.state == Level::Low;
@@ -64,30 +68,23 @@ impl<'d> ButtonModule<'d> {
             if pressed {
                 self.emit(ModuleEvent::Button(ButtonEvent::Ckick {}));
             }
-            return Ok(pressed);
+            return pressed;
         }
-        Ok(false)
+        false
     }
 }
+
 impl<'d> Module for ButtonModule<'d> {
     fn tick(&mut self) -> Result<(), ModuleError> {
-        self.poll()
-            .map(|_| ())
-            .map_err(|_| ModuleError::OperationFailed)
+        self.poll();
+        Ok(())
     }
 
     fn core(&self) -> &ModuleCore {
         &self.core
     }
+
     fn handle_command(&mut self, _command: &ModuleCommand) -> anyhow::Result<()> {
         Ok(())
     }
-
-    // fn serialize(&self) -> anyhow::Result<()> {
-    //     serde_json::to_string(&self.get_event()?)
-    //         .map(|s| println!("{}", s))
-    //         .unwrap_or_else(|e| println!("Failed to serialize JSON: {}", e));
-
-    //     Ok(())
-    // }
 }

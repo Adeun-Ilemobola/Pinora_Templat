@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { IncomingCommand } from "../../IncomingCommand";
-import { RangePoint, Point, ScanState, LidarEvent, LidarCommandSchema, LidarCommand } from "./schema";
+import { RangePoint, Point, ScanState, LidarEvent, LidarCommand } from "./schema";
 import { normalizeRoi } from "./geometry";
 
 type LidarInstance = {
@@ -51,7 +51,7 @@ export function createLidar(
   const send = (command: LidarCommand) =>
     IncomingCommand({
       id,
-      command: { Lidar: LidarCommandSchema.parse(command) },
+      command: { Lidar: command },
     });
   return createStore<LidarModule>((set, get) => ({
     hasParent,

@@ -1,56 +1,43 @@
-# UI architecture
+# Pinora — Observed System Architecture (MERIDIAN Baseline)
 
-## Observed structure
+**Baseline**: `f596941` (`feat/lidar-image-x-stride`), version `0.8.0-alpha`.
 
-`UI/src/main.tsx` mounts a dark-default ThemeProvider and App. App declares three hash routes under AppLayout: Dashboard, Logs and LiDAR; each has RouteError. AppLayout owns sidebar, theme action and a shared max-width content container. Dashboard composes TransportForm, Esp32StatsCard, DeviceSecurityCard and an inline module-kind switch.
-
-`UI/src/components/ui` contains the shared primitive layer (mainly Base UI, with a Radix slider used by PivotSlider). Application components compose these primitives. ModuleCard provides a type/UUID header and body; each family view defines its own metrics, controls, feedback and spacing.
-
-`useModuleFront` composes transport, registry, log and auth slices. Per-module vanilla Zustand stores hold reported state and actions. UI local state holds some drafts, busy/error flags and log filters. Tauri owns physical transports and keys. No cloud UI path was found in the reviewed scope.
+## High-Level Topology
 
 ```mermaid
-flowchart TD
-  Entry["main + ThemeProvider"] --> Router["App hash routes"]
-  Router --> Shell["AppLayout: sidebar/header/content"]
-  Shell --> Dash["Dashboard: connection/health/security/module grid"]
-  Shell --> Logs["LogsPage + LogViewer"]
-  Shell --> Lidar["LidarPage + composite view/map"]
-  Dash --> Primitives["Shared UI primitives + ModuleCard"]
-  Logs --> Primitives
-  Lidar --> Primitives
-  Dash --> State["Zustand slices + per-module stores"]
-  Logs --> State
-  Lidar --> State
-  State --> Bridge["Tauri commands/events; backend remains authoritative"]
+flowchart LR
+    React["UI/src (React 19 + Zustand 5 + Zod 4)"]
+    Tauri["UI/src-tauri (Tauri v2 Rust Bridge)"]
+    Proto["protocol/ (pinora-protocol)"]
+    FW["Firmware_Templates/ (ESP32 ESP-IDF Rust)"]
+    HostTests["tests/firmware-host (Host Mirror)"]
+    HwProbe["tests/hardware-probe (On-Device CLI)"]
+
+    React <-->|"IPC invoke + Tauri events"| Tauri
+    Tauri <-->|"USB Serial / BT SPP COM / TCP Wi-Fi (NDJSON)"| FW
+    Proto -.->|"path dep (auth feature)"| Tauri
+    Proto -.->|"path dep (auth feature)"| FW
+    Proto -.->|"golden wire_format.txt"| React
+    Proto -.->|"path dep (auth feature)"| HostTests
+    Proto -.->|"path dep (auth feature)"| HwProbe
+    FW -.->|"#[path] hardware-free modules"| HostTests
 ```
 
-## Proposed boundaries
+## Subsystems & Ownership Boundaries
 
-Retain React/Tauri/Zustand/Tailwind and existing module store boundaries. Add only components with demonstrated reuse:
+| Subsystem | Path | Responsibility & State Ownership | Key Contracts |
+|---|---|---|---|
+| Shared Protocol | `protocol/` | Wire types (`ProtocolMessage`, `IncomingCommand`, `SignedCommand`, `AuthMessage`), `LineFramer` (8 KiB max), constant-time HMAC-SHA256 `DeviceSession`/`ClientSession`, Wi-Fi/BT config constants. | Wire format pinned by `tests/golden/wire_format.txt` (contract C-01). Protocol version 2. |
+| ESP32 Firmware | `Firmware_Templates/` | Single-threaded main loop (`runtime::run`, 1 ms period) owning insertion-ordered `ModuleRegistry`, peripheral lifetimes (`HardwareContext`), `board::install_active_modules` (`led1`, `led2`, `led3`, `lidar`), background transport workers (`bluetooth`, `wifi`, `console`), NVS `KeyStore`, `TransportEmitter` (128-slot `sync_channel`). | Startup order (C-15), non-fatal error reporting (C-16), `just flash` / `.cargo/config.toml` (C-17). |
+| Host Test Harness | `tests/firmware-host/` | Compiles 18 hardware-free firmware modules directly via `#[path]` on host Rust to test auth gate, framing/discovery cache, drop stats, scheduling, actuator motion, LiDAR scan planning, NEC/RFID codecs, and pin map invariants. | No ESP-IDF deps allowed in those 18 files; `pin_map.rs` scans `main.rs` & `board/mod.rs`. |
+| Hardware Probe | `tests/hardware-probe/` | Standalone CLI for real ESP32 USB + BT SPP persistence, auth handshake, and replay checks (`just hw-test`). | Must leave device unprovisioned on completion. |
+| Tauri Desktop Backend | `UI/src-tauri/` | Native COM (`serial_transport.rs`) and TCP (`wifi_transport.rs`) I/O, Windows BT SPP PnP discovery (`bluetooth_ports.rs`), persistent HMAC keys (`device_keys.rs`), backend-only auth/signing (`auth_link.rs`), inbound line classification (`line_classifier.rs` → `espState`/`espConsole`/`deviceAuth`). | IPC commands (C-06), emitted events (C-07), keys never leave Rust backend. |
+| React Desktop Frontend | `UI/src/` | HashRouter (`/` Dashboard, `/lidar`, `/logs`), Zustand `useModuleFront` composed from 4 slices (`transport`, `registry`, `logs`, `auth`), 9 module families under `lib/Modules/*`, handwritten Zod schemas validated against `protocol/tests/golden/wire_format.txt`, virtualized log viewer, Base UI/Tailwind v4 components. | Store field/action names tested by `UI/tests/store.test.ts`; wire schemas tested by `UI/tests/protocol-fixtures.test.ts`. |
 
-| Layer | Proposed responsibilities | Boundaries |
-|---|---|---|
-| Semantic tokens and primitives | Color, typography, density, focus, theme-correct portals, input naming | No domain commands; make defaults readable before local overrides |
-| Shell | Main landmark, skip/navigation behavior, route header, compact connection/auth summary | Do not duplicate connection state in local component state |
-| Shared page patterns | PageHeader, SectionHeader, Empty/Loading/Error state, StatusBadge, metric row, disclosure | Present actual typed state; no invented health scores |
-| ModuleCard | Display name, kind, status, exact ID details and actions | Use stable module UUID as identity; meaningful heading and control names |
-| Command presentation | Capability selector, pending/error/result presentation, explicit draft/reported values | Return promises; no frontend replacement of backend auth; preserve actuator cadence unless separately chosen |
-| Specialized pages | Log identity/virtualization and LiDAR coordinate/map controls | Keep heavy page-specific logic local; extract only independently testable pieces |
-| Fixture/validation layer | Synthetic state cases, blocked IPC, viewport/theme evidence | Never open transport, provision keys, or require attached hardware for visual tests |
+## Key Architectural Weaknesses Identified in MERIDIAN 0
 
-The present `PivotSlider` and `StepperDial` already have distinct interaction purposes. Do not force both into one generalized widget. Mixed Base UI/Radix usage is not by itself a defect; verify semantics and visuals at the wrapper boundary.
-
-## UI-facing data contracts to preserve
-
-- Registration UUID, lookup name, parent ownership, kind and routing.
-- Device report versus local target/draft; null/unknown must not display as measured zero.
-- Serial trust semantics and auth states on Bluetooth/Wi-Fi.
-- Existing command bounds, protocol identifiers and wire misspellings.
-- Log retention of newest 5,000, receipt timestamp meaning and JSON export payload.
-- LiDAR pivot/grid transforms, ROI draft synchronization and child safety restrictions.
-
-Historical compatibility contracts live in [docs/audits/architecture](../../docs/audits/architecture/compatibility-contracts.md). This UI audit does not authorize changing them.
-
-## Upgradeability strategy
-
-Make token and primitive changes first; establish a small state catalog; compose shared page/module anatomy second; alter action presentation with targeted tests third. Keep changes by layer and phase. Avoid rewriting working stores or introducing a new global design-framework dependency. If later evidence requires a bridge or protocol change, record a separate impact decision before extending the phase.
+1. **Bidirectional blocking channel cycle in firmware (`ISS-0015`)**: `main` → `emitter` → `manager` → `transport_outbound` → `worker` → `incoming` → `main` can deadlock when both queues fill.
+2. **Transport lifecycle state split in Tauri & Frontend (`ISS-0016`, `ISS-0017`, `ISS-0019`)**: Unexpected disconnects and partial connect failures leave stale handles, leaked listeners, or suppressed `"Disconnected"` events.
+3. **Duplicated auth outcome dispatch (`ISS-0026`) and frontend module action state machines (`ISS-0035`)**: Same control-flow logic copy-pasted across transports and module views, creating inconsistent behavior (`ISS-0003`, `ISS-0004`).
+4. **Hot-path overhead on resource-constrained paths (`ISS-0027`, `ISS-0028`, `ISS-0029`, `ISS-0034`)**: Per-line `Vec` reallocation in `LineFramer`, double JSON parse for `SignedCommand`, soft-`f64` clock conversions in ESP32 main loop, per-chunk `Vec` + `drain()` in Bluetooth, and 32,761 `fillRect` calls per mousemove in LiDAR `PlayGround`.
+5. **Toolchain & dependency drift (`ISS-0014`, `ISS-0027`, `ISS-0036`, `ISS-0040`)**: Missing `.cargo/config.toml`, MSRV mismatch (`1.82` vs `2024`/`1.88`), unused/overlapping UI dependencies, committed `.rustc_info.json`, and docs lagging active LiDAR wiring.

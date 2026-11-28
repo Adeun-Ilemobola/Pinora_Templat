@@ -25,6 +25,10 @@ fn system(command: SystemCommand) -> IncomingCommand {
     }
 }
 
+fn plain(command: IncomingCommand) -> CommandLine {
+    CommandLine::Plain(command)
+}
+
 /// Runs the handshake; returns both sides and the device's replies.
 fn handshake(device_key: Option<&Key>, client_key: Option<Key>) -> (DeviceSession, ClientSession) {
     let mut device = DeviceSession::new(DEVICE);
@@ -362,6 +366,20 @@ fn an_unauthenticated_client_does_not_sign() {
     let _ = client.begin([1; NONCE_BYTES]);
     assert_eq!(client.status(), AuthStatus::Pending);
     assert!(client.sign(&led(1)).is_none());
+}
+
+#[test]
+fn signed_handshake_commands_are_rejected() {
+    let k = key(0x42);
+    let (mut device, mut client) = handshake(Some(&k), Some(k.clone()));
+    let begin = system(SystemCommand::AuthBegin {
+        client_nonce: "00".repeat(NONCE_BYTES),
+    });
+    let signed = client.sign(&begin).unwrap();
+    assert!(matches!(
+        device.handle(CommandLine::Signed(signed), Some(&k), || unreachable!()),
+        Decision::Reject(reason) if reason.contains("handshake")
+    ));
 }
 
 #[test]

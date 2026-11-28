@@ -62,20 +62,31 @@ export const createRegistrySlice: Slice<RegistrySlice> = (set, get) => ({
         // Rediscovery re-sends registrations; keep the store (and the mounted view).
         return;
       }
-      const owner = get().LookUpId[event.lool_up_id];
-      if (owner && owner !== event.id) {
-        console.warn("Duplicate module lookup name:", event.lool_up_id, owner, event.id);
+      const lookupName = event.lool_up_id;
+      const owner = lookupName ? get().LookUpId[lookupName] : undefined;
+      if (lookupName && owner && owner !== event.id) {
+        console.warn("Duplicate module lookup name:", lookupName, owner, event.id);
         set((state) => ({
-          DuplicateLookUpIds: state.DuplicateLookUpIds.includes(event.lool_up_id)
+          DuplicateLookUpIds: state.DuplicateLookUpIds.includes(lookupName)
             ? state.DuplicateLookUpIds
-            : [...state.DuplicateLookUpIds, event.lool_up_id],
+            : [...state.DuplicateLookUpIds, lookupName],
         }));
       }
-      const moduleStore = factory(registrationHasParent(event), event.id, event.lool_up_id) as StoreApi<AnyModule>;
-      set((state) => ({
-        ModuleRegistry: { ...state.ModuleRegistry, [event.id]: moduleStore },
-        LookUpId: { ...state.LookUpId, [event.lool_up_id]: event.id },
-      }));
+      const moduleStore = factory(registrationHasParent(event), event.id, lookupName) as StoreApi<AnyModule>;
+      set((state) => {
+        // Remove any stale lookup alias pointing to this UUID if the module re-registered.
+        const nextLookup = { ...state.LookUpId };
+        for (const [alias, targetId] of Object.entries(nextLookup)) {
+          if (targetId === event.id && alias !== lookupName) {
+            delete nextLookup[alias];
+          }
+        }
+        if (lookupName) nextLookup[lookupName] = event.id;
+        return {
+          ModuleRegistry: { ...state.ModuleRegistry, [event.id]: moduleStore },
+          LookUpId: nextLookup,
+        };
+      });
     } catch (error) {
       console.error("{RegistrationEvent} Failed to handle registration event:", error);
     }
@@ -108,11 +119,4 @@ export const createRegistrySlice: Slice<RegistrySlice> = (set, get) => ({
   SystemEvent: (event: SystemInfo) => {
     set({ systemInfo: event });
   },
-
-  BuildViewCache: () =>
-    Object.entries(get().LookUpId).map(([look_up_id, id]) => ({
-      id,
-      look_up_id,
-      kind: get().ModuleRegistry[id]?.getState().kind ?? "",
-    })),
 });

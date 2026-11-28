@@ -47,7 +47,7 @@ fn first_error_is_reported_immediately() {
     let (emitter, rx) = TransportEmitter::new();
     let module = sensor(&emitter);
     let mut reporter = TickErrorReporter::new();
-    assert!(reporter.record(&module, ModuleError::OperationFailed, 0.0));
+    assert!(reporter.record(&module, ModuleError::OperationFailed, 0));
     assert_eq!(
         texts(&rx),
         vec![(
@@ -63,10 +63,10 @@ fn repeated_errors_are_suppressed_until_the_interval_elapses() {
     let (emitter, rx) = TransportEmitter::new();
     let module = sensor(&emitter);
     let mut reporter = TickErrorReporter::new();
-    assert!(reporter.record(&module, ModuleError::OperationFailed, 0.0));
+    assert!(reporter.record(&module, ModuleError::OperationFailed, 0));
     // A module failing every millisecond for just under 5 s.
-    for i in 1..5_000 {
-        assert!(!reporter.record(&module, ModuleError::SensorNotReady, i as f64 * 1_000.0));
+    for i in 1..5_000u64 {
+        assert!(!reporter.record(&module, ModuleError::SensorNotReady, i * 1_000));
     }
     assert!(reporter.record(&module, ModuleError::SensorNotReady, REPORT_INTERVAL_US));
     let reports = texts(&rx);
@@ -83,9 +83,9 @@ fn modules_are_rate_limited_independently() {
     let a = sensor(&emitter);
     let b = sensor(&emitter);
     let mut reporter = TickErrorReporter::new();
-    assert!(reporter.record(&a, ModuleError::OperationFailed, 0.0));
-    assert!(reporter.record(&b, ModuleError::OperationFailed, 1.0));
-    assert!(!reporter.record(&a, ModuleError::OperationFailed, 2.0));
+    assert!(reporter.record(&a, ModuleError::OperationFailed, 0));
+    assert!(reporter.record(&b, ModuleError::OperationFailed, 1));
+    assert!(!reporter.record(&a, ModuleError::OperationFailed, 2));
     let ids: Vec<_> = texts(&rx).into_iter().map(|(id, _, _)| id).collect();
     assert_eq!(ids, vec![a.id().to_string(), b.id().to_string()]);
 }
@@ -95,13 +95,13 @@ fn suppressed_count_resets_after_each_report() {
     let (emitter, rx) = TransportEmitter::new();
     let module = sensor(&emitter);
     let mut reporter = TickErrorReporter::new();
-    reporter.record(&module, ModuleError::OperationFailed, 0.0);
-    reporter.record(&module, ModuleError::OperationFailed, 1.0);
+    reporter.record(&module, ModuleError::OperationFailed, 0);
+    reporter.record(&module, ModuleError::OperationFailed, 1);
     reporter.record(&module, ModuleError::OperationFailed, REPORT_INTERVAL_US);
     reporter.record(
         &module,
         ModuleError::OperationFailed,
-        2.0 * REPORT_INTERVAL_US,
+        2 * REPORT_INTERVAL_US,
     );
     let reports: Vec<_> = texts(&rx).into_iter().map(|(_, text, _)| text).collect();
     assert_eq!(

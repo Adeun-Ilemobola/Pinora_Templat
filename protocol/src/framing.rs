@@ -54,7 +54,7 @@ impl LineFramer {
                         self.buffer.pop();
                     }
                     if !self.buffer.iter().all(u8::is_ascii_whitespace) {
-                        frames.push(Frame::Line(std::mem::take(&mut self.buffer)));
+                        frames.push(Frame::Line(self.buffer.clone()));
                     }
                 }
                 self.buffer.clear();

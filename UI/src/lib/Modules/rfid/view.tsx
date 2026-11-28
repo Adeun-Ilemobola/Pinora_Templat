@@ -1,24 +1,20 @@
 import { ParentControlledState } from "@/components/ParentControlledState";
 import { Badge } from "@/components/ui/badge";
-import { useEffect } from "react";
+import { useState } from "react";
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
 import { ScanLine } from "lucide-react";
 import { type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useModuleCommand } from "@/hooks/use-module-command";
+import { useActivityFlash } from "@/hooks/use-activity-flash";
 import { ModuleCard } from "@/components/ModuleCard";
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RfidCommandSchema } from "./schema";
 import { RfidModule } from "./store";
 
-export const RfidView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-  if (!moduleId) return <div>Waiting for Rfid {id}...</div>;
-  return <RegisteredRfidView moduleId={moduleId} />;
-};
 export const RegisteredRfidView = ({ moduleId }: { moduleId: string }) => {
   const store = useModuleFront((state) => state.ModuleRegistry[moduleId]);
   if (!store || store.getState().kind !== "Rfid") return null;
@@ -27,26 +23,14 @@ export const RegisteredRfidView = ({ moduleId }: { moduleId: string }) => {
 function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
   const hasParent = useStore(moduleStore, (s) => s.hasParent);
   const id = useStore(moduleStore, (s) => s.id);
+  const lookUpId = useStore(moduleStore, (s) => s.look_up_id);
   const state = useStore(moduleStore, (s) => s.state);
-  const connected = useModuleFront((s) => s.PortStat === "Connected");
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const { connected, blockedReason, disabled, error, run } = useModuleCommand(hasParent);
   const [sent, setSent] = useState(false);
   const send = async (action: () => Promise<unknown>) => {
-    if (moduleStore.getState().hasParent || !connected || sending) return;
-    try {
-      setError(null);
-      setSending(true);
-      setSent(false);
-      await action();
-      setSent(true);
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setSending(false);
-    }
+    setSent(false);
+    if (await run(action)) setSent(true);
   };
-  const disabled = hasParent || !connected || sending;
 
   const readMode = useStore(moduleStore, (s) => s.readMode);
   const writeMode = useStore(moduleStore, (s) => s.writeMode);
@@ -59,21 +43,9 @@ function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
   const valid =
     /^(?:\d{1,3})(?:[\s,]+\d{1,3})*$/.test(payload.trim()) &&
     RfidCommandSchema.safeParse({ WritePayload: { data: bytes } }).success;
-  const [active, setActive] = useState(false);
-  useEffect(
-    () =>
-      moduleStore.subscribe((next, previous) => {
-        if (next.state.GetCard !== previous.state.GetCard) setActive(true);
-      }),
-    [moduleStore],
-  );
-  useEffect(() => {
-    if (!active) return;
-    const timer = setTimeout(() => setActive(false), 400);
-    return () => clearTimeout(timer);
-  }, [active, state.GetCard]);
+  const active = useActivityFlash(state.GetCard);
   return (
-    <ModuleCard type="RFID" id={id}>
+    <ModuleCard type="RFID" name={lookUpId} id={id}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="flex items-center justify-between gap-3">
@@ -175,6 +147,9 @@ function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
           <p className="text-xs text-muted-foreground">
             Disconnected · Showing last reported values
           </p>
+        )}
+        {blockedReason && (
+          <p className="text-xs text-muted-foreground">{blockedReason}</p>
         )}
         {sent && (
           <p role="status" className="text-xs text-muted-foreground">

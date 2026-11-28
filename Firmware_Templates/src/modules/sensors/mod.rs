@@ -1,4 +1,6 @@
-//! Modules that read inputs. None are instantiated in the current image.
+//! Modules that read inputs. `rangefinder` is instantiated as a child of the active
+//! LiDAR composite in `board/mod.rs`; the remaining sensor modules are compiled but
+//! inactive in the current image.
 
 pub mod button;
 pub mod imu;

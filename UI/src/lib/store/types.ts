@@ -1,6 +1,6 @@
 // Types shared by the store slices (audit Phase 2D, PIN-TPL-020).
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import type { StateCreator, StoreApi } from "zustand";
+import type { StateCreator } from "zustand";
 import type { StoreApi as VanillaStoreApi } from "zustand/vanilla";
 
 import type { DeviceAuth } from "../auth";
@@ -61,7 +61,6 @@ export interface RegistrySlice {
   RegistrationEvent: (event: Registration) => void;
   ModuleEvent: (event: EventPackage) => void;
   SystemEvent: (event: SystemInfo) => void;
-  BuildViewCache: () => { id: string; look_up_id: string; kind: string }[];
 }
 
 /** The bounded, batched protocol log history (PIN-TPL-011). */
@@ -82,7 +81,6 @@ export interface AuthSlice {
 
 export type StoreState = TransportSlice & RegistrySlice & LogSlice & AuthSlice;
 export type Slice<T> = StateCreator<StoreState, [], [], T>;
-export type Store = StoreApi<StoreState>;
 
 /** Everything learned from the device; reset whenever the transport changes. */
 export function emptyDeviceState(): Pick<

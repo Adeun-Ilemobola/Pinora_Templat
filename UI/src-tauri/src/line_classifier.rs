@@ -28,6 +28,7 @@ pub(crate) enum ComLine {
     Auth(AuthMessage),
 }
 
+#[cfg(test)]
 impl ComLine {
     /// The WebView event for this line; `None` for backend-only lines.
     pub(crate) fn event_name(&self) -> Option<&'static str> {
@@ -47,8 +48,8 @@ impl ComLine {
     }
 }
 
-/// Classifies one newline-terminated line. Invalid UTF-8 is replaced lossily, as
-/// before.
+/// Classifies one line (with or without a trailing newline). Invalid UTF-8 is replaced
+/// lossily.
 pub(crate) fn classify(line: &[u8]) -> ComLine {
     let text = String::from_utf8_lossy(line).into_owned();
     match serde_json::from_str::<ProtocolMessage>(text.trim()) {

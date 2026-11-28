@@ -18,20 +18,18 @@ use esp_idf_svc::{
     nvs::{EspNvsPartition, NvsDefault},
 };
 
-use pinora_protocol::{
-    registration::ProtocolMessage, EventPackage, IncomingCommand, LogPriority, ModuleEvent,
-    SysLogEvent,
+use pinora_protocol::{registration::ProtocolMessage, IncomingCommand, LogPriority};
+use std::sync::{
+    mpsc::{self, Receiver},
+    Arc, Mutex,
 };
-use std::sync::{mpsc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{
-    sync::{mpsc::Receiver, Arc},
-    thread,
-};
 
+use crate::core::transport::auth_gate::peer_log;
 use crate::core::transport::console;
 use crate::core::transport::device_key::KeyStore;
-use crate::core::transport::drop_stats::{DropCounters, REPORT_INTERVAL};
+use crate::core::transport::drop_stats::{DropCounters, Stage, REPORT_INTERVAL};
 use crate::core::transport::serial;
 use crate::core::transport::wifi::Wifi;
 use crate::core::transport::{bluetooth::Bluetooth, emitter::TransportEmitter};
@@ -48,9 +46,10 @@ enum Core {
     Wifi(Wifi),
     Bluetooth(Bluetooth),
 }
+
 pub struct TransportCore {
-    pub transport_type: Arc<TransportType>,
-    core: Arc<Mutex<Option<Core>>>,
+    pub transport_type: TransportType,
+    core: Option<Arc<Core>>,
     pub emitter: TransportEmitter,
     /// Serial image only: commands read by the USB console.
     console_commands: Mutex<Option<Receiver<IncomingCommand>>>,
@@ -72,83 +71,81 @@ impl TransportCore {
 
         // Firmware selects one ingress/egress transport at startup; protocol messages stay shared.
         let core = match transport_type {
-            TransportType::Wifi => Some(Core::Wifi(Wifi::new(
+            TransportType::Wifi => Some(Arc::new(Core::Wifi(Wifi::new(
                 sys_loop,
                 nvs,
                 modem,
                 drops,
                 keys.clone(),
-            )?)),
-            TransportType::Bluetooth => Some(Core::Bluetooth(Bluetooth::new(
+            )?))),
+            TransportType::Bluetooth => Some(Arc::new(Core::Bluetooth(Bluetooth::new(
                 modem,
                 nvs,
                 drops,
                 keys.clone(),
-            )?)),
-            _ => None,
+            )?))),
+            TransportType::Serial => None,
         };
         let (forward, console_commands) = if matches!(transport_type, TransportType::Serial) {
-            let (sender, receiver) = mpsc::channel::<IncomingCommand>();
+            let (sender, receiver) = mpsc::sync_channel::<IncomingCommand>(128);
             (Some(sender), Some(receiver))
         } else {
             (None, None)
         };
         console::spawn(keys, forward)?;
-        let mut transport_core = TransportCore {
-            transport_type: Arc::new(transport_type),
-            core: Arc::new(Mutex::new(core)),
+        let transport_core = TransportCore {
+            transport_type,
+            core,
             emitter,
             console_commands: Mutex::new(console_commands),
         };
-        transport_core.build_sender(transport_type, receiver);
+        transport_core.build_sender(transport_type, receiver)?;
         Ok(transport_core)
     }
 
-    fn build_sender(&mut self, transport: TransportType, tr: Receiver<ProtocolMessage>) {
-        let core: Arc<Mutex<Option<Core>>> = Arc::clone(&self.core);
-        let receiver = tr;
+    fn build_sender(
+        &self,
+        transport: TransportType,
+        receiver: Receiver<ProtocolMessage>,
+    ) -> anyhow::Result<()> {
+        let core = self.core.clone();
         let drops = self.emitter.drop_counters();
 
-        thread::spawn(move || {
-            let mut last_report = Instant::now();
-            loop {
-                match receiver.recv_timeout(Duration::from_millis(500)) {
-                    Ok(event) => {
-                        if let Err(error) = Self::send(event, transport, Arc::clone(&core)) {
-                            log::error!("Failed to emit event: {error}");
+        thread::Builder::new()
+            .name("transport-sender".into())
+            .stack_size(8192)
+            .spawn(move || {
+                let mut last_report = Instant::now();
+                loop {
+                    match receiver.recv_timeout(Duration::from_millis(500)) {
+                        Ok(event) => {
+                            if let Err(error) =
+                                Self::send(event, transport, core.as_deref(), &drops)
+                            {
+                                log::error!("Failed to emit event: {error}");
+                            }
                         }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    if last_report.elapsed() >= REPORT_INTERVAL {
+                        last_report = Instant::now();
+                        Self::report_drops(&drops, transport, core.as_deref());
+                    }
                 }
-                if last_report.elapsed() >= REPORT_INTERVAL {
-                    last_report = Instant::now();
-                    Self::report_drops(&drops, transport, &core);
-                }
-            }
-        });
+            })?;
+        Ok(())
     }
 
     /// Sends one SysLog summarizing the drops since the last report, if there were any.
-    fn report_drops(
-        drops: &DropCounters,
-        transport: TransportType,
-        core: &Arc<Mutex<Option<Core>>>,
-    ) {
+    fn report_drops(drops: &DropCounters, transport: TransportType, core: Option<&Core>) {
         let Some(report) = drops.take() else {
             return;
         };
         let text = report.describe();
         log::warn!("{text}");
-        let message = ProtocolMessage::ModuleEvent(EventPackage {
-            id: "log".to_string(),
-            event: ModuleEvent::SysLog(SysLogEvent {
-                text,
-                raw_err: None,
-                priority: LogPriority::Medium,
-            }),
-        });
-        if let Err(error) = Self::send(message, transport, Arc::clone(core)) {
+        let message = peer_log(&text, LogPriority::Medium);
+        if let Err(error) = Self::send(message, transport, core, drops) {
             log::error!("Failed to report dropped telemetry: {error}");
         }
     }
@@ -156,38 +153,28 @@ impl TransportCore {
     fn send(
         data: ProtocolMessage,
         mode: TransportType,
-        core: Arc<Mutex<Option<Core>>>,
+        core: Option<&Core>,
+        drops: &DropCounters,
     ) -> Result<(), String> {
-        match mode {
-            TransportType::Wifi => {
-                let guard = core.lock().map_err(|error| error.to_string())?;
-                if let Some(Core::Wifi(wifi)) = &*guard {
-                    wifi.event(data)?;
+        match (mode, core) {
+            (TransportType::Wifi, Some(Core::Wifi(wifi))) => wifi.event(data),
+            (TransportType::Bluetooth, Some(Core::Bluetooth(bluetooth))) => bluetooth.event(data),
+            (TransportType::Serial, _) => {
+                if let Err(error) = serial::send(&data) {
+                    drops.record(Stage::Link);
+                    return Err(error);
                 }
+                Ok(())
             }
-            TransportType::Bluetooth => {
-                let guard = core.lock().map_err(|error| error.to_string())?;
-                if let Some(Core::Bluetooth(bluetooth)) = &*guard {
-                    bluetooth.event(data)?;
-                }
-            }
-            TransportType::Serial => {
-                serial::send(&data)?;
-            }
+            _ => Ok(()),
         }
-
-        Ok(())
     }
 
     /// The receiver of commands from the selected transport. Call it once: a second
     /// call is an error (before Phase 2B it returned a receiver that never yielded,
     /// PIN-TPL-016).
     pub fn handle_incoming(&self) -> anyhow::Result<Receiver<IncomingCommand>> {
-        let guard = self
-            .core
-            .lock()
-            .map_err(|_| anyhow::anyhow!("transport lock poisoned"))?;
-        match (*self.transport_type, &*guard) {
+        match (self.transport_type, self.core.as_deref()) {
             (TransportType::Wifi, Some(Core::Wifi(wifi))) => wifi.take_incoming(),
             (TransportType::Bluetooth, Some(Core::Bluetooth(bluetooth))) => {
                 bluetooth.take_incoming()

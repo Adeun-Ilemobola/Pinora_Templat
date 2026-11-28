@@ -19,7 +19,6 @@ use pinora_protocol::{
 
 use esp_idf_svc::hal::{delay::Ets, spi::SpiSingleDeviceDriver};
 use mfrc522::{comm::blocking::spi::SpiInterface, Initialized, Mfrc522, MifareKey};
-use serde::{Deserialize, Serialize};
 
 pub use pinora_protocol::module::rfid::{MddeRfid, RfidCommand, RfidEvent, WriteState};
 
@@ -28,7 +27,7 @@ pub struct RGB<'d> {
     pub green: OutputPinCore<'d>,
     pub blue: OutputPinCore<'d>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RGBMode {
     Red,
     Green,
@@ -50,7 +49,6 @@ pub struct Rfid<'d> {
     pub temp_write_data: WriteBuffer,
     write_state: WriteState,
     write_state_msg: String,
-    pub write_chunk: u32,
     pub next_acc: TimerState,
     pub mode: MddeRfid,
 
@@ -85,7 +83,7 @@ impl<'d> Rfid<'d> {
         );
         log::info!("MFRC522 detected (version 0x{version:02X})");
 
-        let dor = Self {
+        let rfid = Self {
             core: ModuleCore::new(ModuleType::Rfid, core_id, parent_id, sender),
             temp_read_data: vec![],
             temp_write_data: WriteBuffer::default(),
@@ -95,12 +93,11 @@ impl<'d> Rfid<'d> {
             rgb_pins,
             rgb_mode: RGBMode::Off,
             _buzzer_pin: buzzer_pin,
-            write_chunk: 1,
             write_state: WriteState::Good,
             write_state_msg: "All Good".to_string(),
         };
 
-        Ok(dor)
+        Ok(rfid)
     }
 
     fn tick_inner(&mut self) -> Result<(), ()> {
@@ -127,14 +124,10 @@ impl<'d> Rfid<'d> {
                                 return Err(());
                             }
                         };
-                        // let _ =self.buzzer_pin.set_state(true);
-                        // let _ =self.buzzer_pin.set_state(false);
                         self.update_rgb(RGBMode::Blue);
 
                         self.read_card(&uid)?;
                         self.send_card_data(&uid)?;
-
-                        // Authenticate and read here when needed.
                     }
 
                     Err(mfrc522::Error::Timeout) => {
@@ -142,7 +135,7 @@ impl<'d> Rfid<'d> {
                     }
 
                     Err(error) => {
-                        println!("RFID error: {error:?}");
+                        log::error!("RFID error: {error:?}");
                         return Err(());
                     }
                 }
@@ -167,9 +160,6 @@ impl<'d> Rfid<'d> {
                             }
                         };
                         self.update_rgb(RGBMode::Blue);
-                        // let _ =self.buzzer_pin.set_state(true);
-                        // let _ =self.buzzer_pin.set_state(false);
-                        // println!("Card UID: {:02X?}", uid.as_bytes());
                         if self.temp_write_data.is_empty() {
                             self.mode = MddeRfid::Read;
                             self.emit(ModuleEvent::Rfid(RfidEvent::GetMode {
@@ -223,7 +213,7 @@ impl<'d> Rfid<'d> {
                     }
 
                     Err(error) => {
-                        println!("RFID error: {error:?}");
+                        log::error!("RFID error: {error:?}");
                         return Err(());
                     }
                 }
@@ -238,41 +228,48 @@ impl<'d> Rfid<'d> {
         // The first block says how many blocks the record spans.
         let mut wanted = 1;
 
-        for block in USABLE_BLOCKS.iter() {
+        for &block in USABLE_BLOCKS.iter() {
             if self.temp_read_data.len() >= wanted {
                 break;
             }
-            match self.mf.mf_authenticate(&uid, *block, &key) {
-                Ok(_) => {
-                    let data: [u8; 16] = self.mf.mf_read(*block).map_err(|err| -> () {
-                        self.emit(ModuleEvent::SysLog(SysLogEvent {
-                            text: format!("faild to mf_read  block: {:?}", *block),
-                            priority: LogPriority::Critical,
-                            raw_err: Some(format!("{:?}", err)),
-                        }));
-                    })?;
-
-                    if self.temp_read_data.is_empty() {
-                        wanted = rfid_record::blocks_to_read(&data);
-                    }
-                    self.temp_read_data.push(data);
-
-                    self.mf.stop_crypto1().map_err(|err| -> () {
-                        self.emit(ModuleEvent::SysLog(SysLogEvent {
-                            text: format!("faild to stop_crypto1  block: {:?}", *block),
-                            priority: LogPriority::Critical,
-                            raw_err: Some(format!("{:?}", err)),
-                        }));
-                    })?;
-                }
-                Err(e) => {
-                    self.emit(ModuleEvent::SysLog(SysLogEvent {
-                        text: format!("faild to read block: {:?}", *block),
-                        priority: LogPriority::Low,
-                        raw_err: Some(format!("{:?}", e)),
-                    }));
-                }
+            if let Err(e) = self.mf.mf_authenticate(uid, block, &key) {
+                let _ = self.mf.stop_crypto1();
+                self.emit(ModuleEvent::SysLog(SysLogEvent {
+                    text: format!("Failed to authenticate RFID block {block}"),
+                    priority: LogPriority::High,
+                    raw_err: Some(format!("{e:?}")),
+                }));
+                return Err(());
             }
+
+            let read_result = self.mf.mf_read(block);
+            let stop_result = self.mf.stop_crypto1();
+
+            let data = match read_result {
+                Ok(data) => data,
+                Err(err) => {
+                    self.emit(ModuleEvent::SysLog(SysLogEvent {
+                        text: format!("Failed to read RFID block {block}"),
+                        priority: LogPriority::Critical,
+                        raw_err: Some(format!("{err:?}")),
+                    }));
+                    return Err(());
+                }
+            };
+
+            if let Err(err) = stop_result {
+                self.emit(ModuleEvent::SysLog(SysLogEvent {
+                    text: format!("Failed to stop Crypto1 after reading RFID block {block}"),
+                    priority: LogPriority::Critical,
+                    raw_err: Some(format!("{err:?}")),
+                }));
+                return Err(());
+            }
+
+            if self.temp_read_data.is_empty() {
+                wanted = rfid_record::blocks_to_read(&data);
+            }
+            self.temp_read_data.push(data);
         }
         Ok(())
     }
@@ -310,52 +307,43 @@ impl<'d> Rfid<'d> {
                 return Ok(());
             }
         };
-        let max_chuck = blocks.len();
-        let mut max_chuck_data = blocks.iter();
 
-        for (i, block) in USABLE_BLOCKS.iter().enumerate() {
-            match self.mf.mf_authenticate(&uid, *block, &key) {
-                Ok(_) => {
-                    match max_chuck_data.next() {
-                        Some(block_data) => {
-                            match self.mf.mf_write(*block, *block_data) {
-                                Ok(_) => {}
-                                Err(e) => {
-                                    // println!("mf_write  Err: {:?} ", e)
-                                    self.write_state = WriteState::Bad;
-                                    self.write_state_msg = format!("mf_write  Err: {:?} ", e);
-                                    self.emit(ModuleEvent::SysLog(SysLogEvent {
-                                        text: "mf_write".to_string(),
-                                        priority: LogPriority::Critical,
-                                        raw_err: Some(format!("{:?} ", e)),
-                                    }));
-                                    break;
-                                }
-                            }
-                        }
-                        None => {
-                            self.write_state = WriteState::Bad;
-                            self.write_state_msg = "write data is is empty ".to_string();
-                            break;
-                        }
-                    }
+        for (&block, block_data) in USABLE_BLOCKS.iter().zip(blocks.iter()) {
+            if let Err(e) = self.mf.mf_authenticate(uid, block, &key) {
+                let _ = self.mf.stop_crypto1();
+                self.write_state = WriteState::Bad;
+                self.write_state_msg = format!("Failed to authenticate block {block}: {e:?}");
+                self.emit(ModuleEvent::SysLog(SysLogEvent {
+                    text: format!("Failed to authenticate RFID block {block}"),
+                    priority: LogPriority::Critical,
+                    raw_err: Some(format!("{e:?}")),
+                }));
+                break;
+            }
 
-                    if (i + 1) >= max_chuck {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    self.write_state = WriteState::Bad;
-                    self.write_state_msg =
-                        format!("fiald to access {} | Err : {:?}", *block, e).to_string();
+            let write_result = self.mf.mf_write(block, *block_data);
+            // Always leave Crypto1 disabled so subsequent REQA/WUPA card detection works.
+            let stop_result = self.mf.stop_crypto1();
 
-                    self.emit(ModuleEvent::SysLog(SysLogEvent {
-                        text: format!("fiald to access {} ", *block,).to_string(),
-                        priority: LogPriority::Critical,
-                        raw_err: Some(format!("{:?} ", e)),
-                    }));
-                    break;
-                }
+            if let Err(e) = write_result {
+                self.write_state = WriteState::Bad;
+                self.write_state_msg = format!("Failed to write block {block}: {e:?}");
+                self.emit(ModuleEvent::SysLog(SysLogEvent {
+                    text: format!("Failed to write RFID block {block}"),
+                    priority: LogPriority::Critical,
+                    raw_err: Some(format!("{e:?}")),
+                }));
+                break;
+            }
+            if let Err(e) = stop_result {
+                self.write_state = WriteState::Bad;
+                self.write_state_msg = format!("Failed to stop Crypto1 on block {block}: {e:?}");
+                self.emit(ModuleEvent::SysLog(SysLogEvent {
+                    text: format!("Failed to stop Crypto1 after writing RFID block {block}"),
+                    priority: LogPriority::Critical,
+                    raw_err: Some(format!("{e:?}")),
+                }));
+                break;
             }
         }
         Ok(())

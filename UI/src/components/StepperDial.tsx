@@ -98,7 +98,9 @@ export function StepperDial({
           move(event);
           const total = Math.round(drag.current.total * 10) / 10;
           drag.current = null;
-          event.currentTarget.releasePointerCapture(event.pointerId);
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
           if (!disabled) onCommit(total);
         }}
         onPointerCancel={cancel}
@@ -118,7 +120,7 @@ export function StepperDial({
           )
             event.preventDefault();
           if (event.key === "Escape") {
-            cancel();
+            drag.current = null;
             onTargetChange(null);
             return;
           }

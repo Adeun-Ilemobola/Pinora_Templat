@@ -6,6 +6,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 import { type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useModuleCommand } from "@/hooks/use-module-command";
 import { ModuleCard } from "@/components/ModuleCard";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -13,11 +14,6 @@ import { Input } from "@/components/ui/input";
 import { RangefinderDistanceModeSchema, RangefinderDistanceMode, RangefinderCommandSchema } from "./schema";
 import { RangefinderModule } from "./store";
 
-export const RangefinderView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-  if (!moduleId) return <div>Waiting for Rangefinder {id}...</div>;
-  return <RegisteredRangefinderView moduleId={moduleId} />;
-};
 export const RegisteredRangefinderView = ({
   moduleId,
 }: {
@@ -36,26 +32,14 @@ function RangefinderControls({
 }) {
   const hasParent = useStore(moduleStore, (s) => s.hasParent);
   const id = useStore(moduleStore, (s) => s.id);
+  const lookUpId = useStore(moduleStore, (s) => s.look_up_id);
   const state = useStore(moduleStore, (s) => s.state);
-  const connected = useModuleFront((s) => s.PortStat === "Connected");
-  const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const { connected, blockedReason, disabled, error, run } = useModuleCommand(hasParent);
   const [sent, setSent] = useState(false);
   const send = async (action: () => Promise<unknown>) => {
-    if (moduleStore.getState().hasParent || !connected || sending) return;
-    try {
-      setError(null);
-      setSending(true);
-      setSent(false);
-      await action();
-      setSent(true);
-    } catch (error) {
-      setError(String(error));
-    } finally {
-      setSending(false);
-    }
+    setSent(false);
+    if (await run(action)) setSent(true);
   };
-  const disabled = hasParent || !connected || sending;
 
   const start = useStore(moduleStore, (s) => s.startRanging);
   const stop = useStore(moduleStore, (s) => s.stopRanging);
@@ -69,7 +53,7 @@ function RangefinderControls({
       SetTimingBudget: { milliseconds: Number(budget) },
     }).success;
   return (
-    <ModuleCard type="Rangefinder" id={id}>
+    <ModuleCard type="Rangefinder" name={lookUpId} id={id}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="flex items-center justify-between gap-3">
@@ -212,6 +196,9 @@ function RangefinderControls({
           <p className="text-xs text-muted-foreground">
             Disconnected · Showing last reported values
           </p>
+        )}
+        {blockedReason && (
+          <p className="text-xs text-muted-foreground">{blockedReason}</p>
         )}
         {sent && (
           <p role="status" className="text-xs text-muted-foreground">

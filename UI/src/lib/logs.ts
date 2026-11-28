@@ -1,11 +1,29 @@
 import type { ProtocolMessage } from "./protocol/message";
 import type { LogPriority } from "./protocol/event";
 
-// Receipt times belong to the frontend, not the firmware's wire payload.
+// Receipt metadata belongs to the frontend, not the firmware's wire payload.
 const receivedAt = new WeakMap<ProtocolMessage, number>();
+const receiptIds = new WeakMap<ProtocolMessage, number>();
+let nextReceiptId = 1;
 
 export function recordLogReceipt(message: ProtocolMessage) {
   receivedAt.set(message, Date.now());
+  if (!receiptIds.has(message)) {
+    receiptIds.set(message, nextReceiptId++);
+  }
+}
+
+/** Stable identity for a received log entry across 5,000-entry rollover. */
+export function getLogReceiptId(message: ProtocolMessage, fallbackIndex: number): number {
+  if (typeof message === "object" && message !== null) {
+    let id = receiptIds.get(message);
+    if (id === undefined) {
+      id = nextReceiptId++;
+      receiptIds.set(message, id);
+    }
+    return id;
+  }
+  return fallbackIndex;
 }
 
 export type LogCategory = "All logs" | "Registration events" | "System logs" | "System telemetry" | "Module events";
@@ -114,6 +132,10 @@ export function describeLog(message: ProtocolMessage): LogEntry {
   return entry;
 }
 
+function asText(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
 function describeUncached(message: ProtocolMessage) {
   const time = isRecord(message) ? receivedAt.get(message) : undefined;
 
@@ -123,12 +145,15 @@ function describeUncached(message: ProtocolMessage) {
 
   if ("Registration" in message && isRecord(message.Registration)) {
     const registration = message.Registration;
+    const moduleType = asText(registration.module_type, "Unknown");
+    const id = asText(registration.id, "Unknown");
+    const lookup = asText(registration.lool_up_id, "");
 
     return {
       category: "Registration events",
-      variant: registration.module_type,
-      source: registration.id,
-      text: `Registered ${registration.module_type} · ${registration.lool_up_id || registration.id}`,
+      variant: moduleType,
+      source: id,
+      text: `Registered ${moduleType} · ${lookup || id}`,
       time,
       priority: undefined
     };
@@ -139,7 +164,7 @@ function describeUncached(message: ProtocolMessage) {
       category: "System telemetry",
       variant: "System",
       source: "Device",
-      text: `System snapshot · ESP-IDF ${message.System.esp_idf_version} · Free heap ${message.System.current_free_heap}`,
+      text: `System snapshot · ESP-IDF ${asText(message.System.esp_idf_version, "unknown")} · Free heap ${asText(message.System.current_free_heap, "unknown")}`,
       time,
       priority: undefined
     };
@@ -149,16 +174,25 @@ function describeUncached(message: ProtocolMessage) {
   if (!isRecord(modulePackage) || !isRecord(modulePackage.event)) {
     return unrecognized(time);
   }
-  const { id, event } = modulePackage;
+  const id = asText(modulePackage.id, "Unknown");
+  const event = modulePackage.event;
 
   if ("SysLog" in event && isRecord(event.SysLog)) {
+    const rawPriority = event.SysLog.priority;
+    const priority: LogPriority | undefined =
+      rawPriority === "Low" ||
+      rawPriority === "Medium" ||
+      rawPriority === "High" ||
+      rawPriority === "Critical"
+        ? rawPriority
+        : undefined;
     return {
       category: "System logs",
       variant: "SysLog",
       source: id,
-      text: event.SysLog.text,
+      text: asText(event.SysLog.text, ""),
       time,
-      priority: event.SysLog.priority
+      priority
     };
   }
 

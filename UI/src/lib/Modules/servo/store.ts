@@ -17,9 +17,9 @@ type ServoInstance = {
 };
 
 export interface ServoModule extends ServoInstance {
-  setAngle: (v: number) => void;
-  setMinPivot: (v: number) => void;
-  setMaxPivot: (v: number) => void;
+  setAngle: (v: number) => Promise<unknown>;
+  setMinPivot: (v: number) => Promise<unknown>;
+  setMaxPivot: (v: number) => Promise<unknown>;
   handleEvent: (event: ServoEvent) => void;
 }
 
@@ -36,50 +36,33 @@ export function createServo(hasParent: boolean, id: string, look_up_id: string):
     look_up_id,
     id,
 
-    setAngle: (v) => {
-      const payload = {
+    setAngle: (v) =>
+      IncomingCommand({
         id,
         command: {
           Servo: {
             SetAngle: { angle: v },
           },
         },
-      };
-      IncomingCommand(payload);
-    },
-    setMinPivot: (v) => {
-      const payload = {
+      }),
+    setMinPivot: (v) =>
+      IncomingCommand({
         id,
         command: {
           Servo: {
             SetMinPivot: { min_pivot: v },
           },
         },
-      };
-      IncomingCommand(payload);
-    },
-    setMaxPivot: (v) => {
-      const payload = {
+      }),
+    setMaxPivot: (v) =>
+      IncomingCommand({
         id,
         command: {
           Servo: {
             SetMaxPivot: { max_pivot: v },
           },
         },
-      };
-      IncomingCommand(payload);
-    },
-    // setOffset: (v) => {
-    //   const payload = {
-    //     id,
-    //     command: {
-    //       Servo: {
-    //         SetOffset: { offset: v },
-    //       },
-    //     },
-    //   };
-    //   IncomingCommand(payload);
-    // },
+      }),
     handleEvent: (event: ServoEvent) => {
       // Handle incoming events for the Servo module
       const [key, value] = Object.entries(event)[0];

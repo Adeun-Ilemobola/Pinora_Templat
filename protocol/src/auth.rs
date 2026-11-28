@@ -67,12 +67,13 @@ pub enum CommandLine {
 /// Parses a command line: a plain [`IncomingCommand`] or a [`SignedCommand`]. When
 /// neither matches, the error is the one for the plain form.
 pub fn parse_command_line(line: &[u8]) -> Result<CommandLine, serde_json::Error> {
-    match serde_json::from_slice::<IncomingCommand>(line) {
-        Ok(command) => Ok(CommandLine::Plain(command)),
-        Err(plain_error) => serde_json::from_slice::<SignedCommand>(line)
-            .map(CommandLine::Signed)
-            .map_err(|_| plain_error),
+    // SignedCommand uses deny_unknown_fields with disjoint keys (seq/mac/signed), so
+    // trying it first avoids double-parsing on the authenticated hot path while
+    // preserving the plain-command error when neither shape matches.
+    if let Ok(signed) = serde_json::from_slice::<SignedCommand>(line) {
+        return Ok(CommandLine::Signed(signed));
     }
+    serde_json::from_slice::<IncomingCommand>(line).map(CommandLine::Plain)
 }
 
 /// True for the system commands that only the USB serial console may carry.

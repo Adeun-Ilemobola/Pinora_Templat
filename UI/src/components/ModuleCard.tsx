@@ -14,10 +14,12 @@ const moduleIcons: Record<string, LucideIcon> = {
 };
 export function ModuleCard({
   type,
+  name,
   id,
   children,
 }: {
   type: string;
+  name?: string;
   id: string;
   children: ReactNode;
 }) {
@@ -28,7 +30,9 @@ export function ModuleCard({
         <span className="absolute right-5 top-0 flex size-9 items-center justify-center rounded-full border border-border/60 bg-muted/40 text-muted-foreground">
           <Icon className="size-4" aria-hidden="true" />
         </span>
-        <CardTitle className="text-base">{type}</CardTitle>
+        <CardTitle className="break-words text-base">
+          {name ? `${type} · ${name}` : type}
+        </CardTitle>
         <CardDescription className="mt-1 break-all font-mono text-[10px]">
           ID · {id}
         </CardDescription>

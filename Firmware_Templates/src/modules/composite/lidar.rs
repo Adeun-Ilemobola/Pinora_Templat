@@ -16,13 +16,13 @@
 //!   answering ends the scan with a report.
 //!
 //! Children are routable directly by their ids (Phase 2A, PIN-TPL-017) and through
-//! `ChangeMotorAngle`. Not instantiated in the current image.
+//! `ChangeMotorAngle`. Instantiated in `board/mod.rs`.
 
 use crate::core::hardware::{now_us, RangefinderI2c};
 use crate::core::transport::emitter::{EmitterError, TransportEmitter};
 use crate::modules::composite::lidar_scan::{
     chunk_count, reading_usable_from_us, travel_degrees, validate_roi, validate_step, ScanAdvance,
-    ScanPlan, POINTS_PER_CHUNK, READING_TIMEOUT_US,
+    ScanPlan, MAX_STEP, POINTS_PER_CHUNK, READING_TIMEOUT_US,
 };
 use crate::utilities::rate_limit::{with_suppressed, Admission, RateLimiter};
 use pinora_protocol::module::lidar::{LidarEvent, RangPoint, ScanState};
@@ -66,6 +66,8 @@ pub struct Lidar<'d> {
     last_scan_secs: f32,
     /// Measurements finishing before this time began while the servos were moving.
     reading_usable_from_us: u64,
+    /// Last servo position observed by LiDAR, to detect external moves via `child_mut`.
+    last_servo_pos: Point,
     /// When the sensor last answered during this scan.
     last_reading_us: u64,
     point_map: Vec<RangPoint>,
@@ -132,9 +134,10 @@ impl<'d> Lidar<'d> {
             scan_time: std::time::Instant::now(),
             last_scan_secs: 0.0,
             reading_usable_from_us: 0,
+            last_servo_pos: Point { x: 0, y: 0 },
             last_reading_us: 0,
             rangefinder,
-            point_map: vec![],
+            point_map: Vec::with_capacity(POINTS_PER_CHUNK),
             current_chunk: 1,
             total_chunks: 0,
             step_log_limit: RateLimiter::per_second(1),
@@ -148,7 +151,7 @@ impl<'d> Lidar<'d> {
             return;
         }
 
-        let map = std::mem::take(&mut self.point_map);
+        let map = std::mem::replace(&mut self.point_map, Vec::with_capacity(POINTS_PER_CHUNK));
 
         self.emit(ModuleEvent::Lidar(LidarEvent::PointMap {
             curr_chunk: self.current_chunk as i32,
@@ -162,19 +165,31 @@ impl<'d> Lidar<'d> {
     /// Moves both servos. On an error the position read back stays where the servos
     /// really are. Later readings count only once the servos have arrived.
     pub fn move_to_point(&mut self, target: &Point) -> anyhow::Result<()> {
+        let had_known_position = self.servo_x.commanded() && self.servo_y.commanded();
         let from = self.servo_position();
         let result = self
             .servo_x
             .set_angle_silent(target.x)
             .and_then(|()| self.servo_y.set_angle_silent(target.y));
-        self.note_moved_from(&from);
+        let now_pos = self.servo_position();
+        let travel = if had_known_position {
+            travel_degrees(&from, &now_pos)
+        } else {
+            // Before the first move, physical servo position is unknown (up to full span).
+            MAX_STEP
+        };
+        self.last_servo_pos = now_pos;
+        self.reading_usable_from_us =
+            reading_usable_from_us(now_us(), travel, self.rangefinder.timing_budget_ms());
         result
     }
 
     fn note_moved_from(&mut self, from: &Point) {
-        let travel = travel_degrees(from, &self.servo_position());
+        let now_pos = self.servo_position();
+        let travel = travel_degrees(from, &now_pos);
+        self.last_servo_pos = now_pos;
         self.reading_usable_from_us =
-            reading_usable_from_us(now_us() as u64, travel, self.rangefinder.timing_budget_ms());
+            reading_usable_from_us(now_us(), travel, self.rangefinder.timing_budget_ms());
     }
 
     /// Where the servos are, as far as can be known: hobby servos have no feedback, so
@@ -190,10 +205,6 @@ impl<'d> Lidar<'d> {
         self.servo_y.sync();
     }
 
-    pub fn get_id(&self) -> String {
-        self.id().to_string()
-    }
-
     /// Sweeps both servos to the ROI corners and back to centre. **Moves hardware.**
     /// Never called automatically (it ran from `first_emit` before Phase 1D).
     pub fn run_self_test(&mut self) -> anyhow::Result<()> {
@@ -204,10 +215,13 @@ impl<'d> Lidar<'d> {
         Ok(())
     }
 
-    /// Ends the scan: sends the points still buffered, then the final state and the
-    /// servos' position.
+    /// Ends the scan: sends the points still buffered, stops ranging, then sends
+    /// the final state and the servos' position.
     fn end_scan(&mut self, state: ScanState) {
         self.flush_point_map();
+        if let Err(error) = self.rangefinder.stop_ranging() {
+            log::warn!("LiDAR could not stop rangefinder after scan: {error}");
+        }
         self.scan = None;
         self.curr_scan_mode = state;
         self.last_scan_secs = self.scan_time.elapsed().as_secs_f32();
@@ -286,7 +300,13 @@ impl<'d> Module for Lidar<'d> {
             return Ok(());
         }
 
-        let now = now_us() as u64;
+        let now = now_us();
+        // Detect direct servo moves routed via `child_mut` so mid-slew readings are discarded.
+        let current_pos = self.servo_position();
+        if current_pos != self.last_servo_pos {
+            let from = self.last_servo_pos.clone();
+            self.note_moved_from(&from);
+        }
         let reading = match self.rangefinder.update_range() {
             Ok(()) => Some(self.rangefinder.range()),
             // Nothing measurable here: no point, and the scan moves on.
@@ -345,7 +365,7 @@ impl<'d> Module for Lidar<'d> {
                 (next, text)
             }
         };
-        if let Admission::Admit { suppressed } = self.step_log_limit.admit(now_us() as u64) {
+        if let Admission::Admit { suppressed } = self.step_log_limit.admit(now) {
             self.emit(ModuleEvent::SysLog(SysLogEvent {
                 text: with_suppressed(&text, suppressed),
                 raw_err: None,
@@ -398,13 +418,13 @@ impl<'d> Module for Lidar<'d> {
                     let plan = ScanPlan::new(
                         &self.max_point,
                         &self.min_point,
-                        self.step * self.sensors_per_row,
+                        self.step.saturating_mul(self.sensors_per_row),
                         self.step,
                     )?;
                     self.rangefinder.start_ranging()?;
                     self.move_to_point(&plan.start())?;
                     self.scan_time = std::time::Instant::now();
-                    self.last_reading_us = now_us() as u64;
+                    self.last_reading_us = now_us();
                     self.point_map.clear();
                     self.current_chunk = 1;
                     self.total_chunks = chunk_count(plan.total_points());
@@ -418,7 +438,9 @@ impl<'d> Module for Lidar<'d> {
                 }
 
                 LidarCommandPayload::StopScan {} => {
-                    self.end_scan(ScanState::StopScan);
+                    if self.curr_scan_mode == ScanState::Scanning {
+                        self.end_scan(ScanState::StopScan);
+                    }
                 }
                 LidarCommandPayload::Test {} => {}
                 LidarCommandPayload::MovePos { p } => {

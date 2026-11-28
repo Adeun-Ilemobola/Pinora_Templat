@@ -37,7 +37,8 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
 }
 
 /// Random bytes when the radio may be off: enables the SAR-ADC entropy source around
-/// the read. Must not be used while Wi-Fi or Bluetooth is running (ESP-IDF rule).
+/// the read. Must not be used while Wi-Fi, Bluetooth, ADC1/ADC2, or I2S is active
+/// (ESP-IDF rule: `bootloader_random_enable` reconfigures SAR ADC/I2S clocks).
 fn random_bytes_radio_off<const N: usize>() -> [u8; N] {
     // SAFETY: called only while no radio is active (see `KeyStore`); enable and
     // disable are paired.
@@ -113,9 +114,16 @@ impl KeyStore {
         let mut buffer = [0u8; 64];
         if let Ok(Some(bytes)) = nvs.get_blob(KEY_NAME, &mut buffer) {
             if bytes.len() == KEY_BYTES {
-                let mut key = [0u8; KEY_BYTES];
-                key.copy_from_slice(bytes);
-                return Ok(Key::from_bytes(key));
+                let mut raw = [0u8; KEY_BYTES];
+                raw.copy_from_slice(bytes);
+                let key = Key::from_bytes(raw);
+                // Keep `self.current` synchronized with NVS (e.g. if `open()` failed
+                // closed with a random in-memory key after a transient NVS error).
+                *self
+                    .current
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(key.clone());
+                return Ok(key);
             }
         }
         let key = Key::from_bytes(if self.radio_active {

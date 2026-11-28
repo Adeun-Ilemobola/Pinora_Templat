@@ -66,7 +66,11 @@ impl Port {
                             }
                         }
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                        ) => {}
                     Err(_) => return,
                 }
             }
@@ -98,7 +102,12 @@ impl Port {
         secs: f32,
         pred: F,
     ) -> (Option<ProtocolMessage>, Vec<String>) {
-        let deadline = Instant::now() + Duration::from_secs_f32(secs);
+        let timeout = if secs.is_finite() && secs > 0.0 {
+            Duration::from_secs_f32(secs)
+        } else {
+            Duration::ZERO
+        };
+        let deadline = Instant::now() + timeout;
         let mut seen = Vec::new();
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             match self.lines.recv_timeout(left) {
@@ -212,9 +221,16 @@ fn discover(bt: &mut Port) -> (Option<SystemInfo>, Vec<(String, String)>, Vec<St
     (info, leds, raw)
 }
 
-fn scenario(usb: &str, bt_name: &str) {
+fn scenario(usb: &str, bt_name: &str) -> u32 {
     let mut r = Report { pass: 0, fail: 0 };
-    let mut usb = Port::open(usb, false).unwrap();
+    let mut usb = match Port::open(usb, false) {
+        Ok(port) => port,
+        Err(error) => {
+            r.check("USB serial opens", false, &error);
+            println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+            return r.fail;
+        }
+    };
 
     // Start from an unprovisioned device.
     usb.send(&sys(SystemCommand::ClearKey {}));
@@ -238,7 +254,7 @@ fn scenario(usb: &str, bt_name: &str) {
         Err(e) => {
             r.check("Bluetooth SPP opens", false, &e);
             println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
-            return;
+            return r.fail;
         }
     };
     thread::sleep(Duration::from_millis(500));
@@ -279,7 +295,7 @@ fn scenario(usb: &str, bt_name: &str) {
     );
     if leds.len() != 3 {
         println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
-        return;
+        return r.fail;
     }
     let ids: Vec<String> = leds.iter().map(|(_, id)| id.clone()).collect();
 
@@ -323,7 +339,7 @@ fn scenario(usb: &str, bt_name: &str) {
     );
     let Some(key) = key else {
         println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
-        return;
+        return r.fail;
     };
     usb.send(&sys(SystemCommand::ProvisionKey {}));
     let (m, _) = usb.expect(3.0, |m| {
@@ -401,112 +417,121 @@ fn scenario(usb: &str, bt_name: &str) {
             }
         }
     }
+    let authed = matches!(client.status(), AuthStatus::Authenticated { .. });
     r.check(
         "Mutual handshake authenticates",
-        matches!(client.status(), AuthStatus::Authenticated { .. }),
+        authed,
         &format!("{:?}", client.status()),
     );
 
-    let signed = client.sign(&set(&ids[1], 60)).unwrap();
-    let signed_line = bt.send(&signed);
-    let (m, seen) = bt.expect(2.0, |m| is_brightness(m, &ids[1], 60));
-    r.check(
-        "Signed SetState 60 is applied",
-        m.is_some(),
-        &format!("{seen:?}"),
-    );
-
-    bt.send_line(&signed_line);
-    let (m, _) = bt.expect(2.0, |m| {
-        syslog_text(m).is_some_and(|(_, t, _)| t.contains("replayed"))
-    });
-    r.check(
-        "A replayed signed command is rejected",
-        m.is_some(),
-        "no rejection",
-    );
-
-    let mut tampered = client.sign(&set(&ids[1], 70)).unwrap();
-    tampered.signed = tampered.signed.replace("70", "99");
-    bt.send(&tampered);
-    let (m, seen) = bt.expect(2.0, |m| {
-        syslog_text(m).is_some_and(|(_, t, _)| t.contains("bad MAC"))
-    });
-    let applied = seen.iter().any(|l| l.contains("\"level\":99"));
-    r.check(
-        "A tampered signed command is rejected",
-        m.is_some() && !applied,
-        &format!("{seen:?}"),
-    );
-
-    bt.send(&set(&ids[1], 80));
-    let (m, _) = bt.expect(2.0, |m| {
-        syslog_text(m).is_some_and(|(_, t, _)| t.contains("sign"))
-    });
-    r.check(
-        "An authenticated session still rejects plain commands",
-        m.is_some(),
-        "accepted",
-    );
-
-    // Colour show with signed commands.
-    println!("      colour show: led1/GPIO12, led2/GPIO14, led3/GPIO27");
-    let mut show_ok = true;
-    for (levels, name) in [
-        ([100, 0, 0], "GPIO12 only"),
-        ([0, 100, 0], "GPIO14 only"),
-        ([0, 0, 100], "GPIO27 only"),
-        ([100, 100, 100], "all on"),
-        ([20, 0, 20], "dim mix"),
-        ([0, 0, 0], "off"),
-    ] {
-        for (id, level) in ids.iter().zip(levels) {
-            let s = client.sign(&set(id, level)).unwrap();
-            bt.send(&s);
-            let (m, _) = bt.expect(2.0, |m| is_brightness(m, id, level));
-            show_ok &= m.is_some();
-        }
-        println!("      {name}");
-        thread::sleep(Duration::from_millis(900));
-    }
-    r.check(
-        "Colour show: every signed command confirmed by a Brightness event",
-        show_ok,
-        "missing confirmation",
-    );
-
-    // Reconnect replay (2A A-V6): set a level, reconnect, rediscover.
-    let s = client.sign(&set(&ids[2], 40)).unwrap();
-    bt.send(&s);
-    let _ = bt.expect(2.0, |m| is_brightness(m, &ids[2], 40));
-    drop(bt);
-    match open_retry(bt_name, 20) {
-        Ok(mut bt) => {
-            thread::sleep(Duration::from_millis(500));
-            let (_, _, raw) = discover(&mut bt);
-            let replay = raw
-                .iter()
-                .any(|l| l.contains(&ids[2]) && l.contains("\"level\":40"));
+    if authed {
+        if let Some(signed) = client.sign(&set(&ids[1], 60)) {
+            let signed_line = bt.send(&signed);
+            let (m, seen) = bt.expect(2.0, |m| is_brightness(m, &ids[1], 60));
             r.check(
-                "After reconnecting, rediscovery replays the real brightness (2A A-V6)",
-                replay,
-                &format!("{raw:?}"),
+                "Signed SetState 60 is applied",
+                m.is_some(),
+                &format!("{seen:?}"),
             );
-            // A new connection starts unauthenticated.
-            bt.send(&set(&ids[2], 10));
+
+            bt.send_line(&signed_line);
             let (m, _) = bt.expect(2.0, |m| {
-                syslog_text(m).is_some_and(|(_, t, _)| t.contains("not authenticated"))
+                syslog_text(m).is_some_and(|(_, t, _)| t.contains("replayed"))
             });
             r.check(
-                "A new connection is unauthenticated again",
+                "A replayed signed command is rejected",
                 m.is_some(),
-                "accepted",
+                "no rejection",
             );
         }
-        Err(e) => r.check("Bluetooth reopens", false, &e),
+
+        if let Some(mut tampered) = client.sign(&set(&ids[1], 70)) {
+            tampered.signed = tampered.signed.replace("70", "99");
+            bt.send(&tampered);
+            let (m, seen) = bt.expect(2.0, |m| {
+                syslog_text(m).is_some_and(|(_, t, _)| t.contains("bad MAC"))
+            });
+            let applied = seen.iter().any(|l| l.contains("\"level\":99"));
+            r.check(
+                "A tampered signed command is rejected",
+                m.is_some() && !applied,
+                &format!("{seen:?}"),
+            );
+        }
+
+        bt.send(&set(&ids[1], 80));
+        let (m, _) = bt.expect(2.0, |m| {
+            syslog_text(m).is_some_and(|(_, t, _)| t.contains("sign"))
+        });
+        r.check(
+            "An authenticated session still rejects plain commands",
+            m.is_some(),
+            "accepted",
+        );
+
+        // Colour show with signed commands.
+        println!("      colour show: led1/GPIO12, led2/GPIO14, led3/GPIO27");
+        let mut show_ok = true;
+        for (levels, name) in [
+            ([100, 0, 0], "GPIO12 only"),
+            ([0, 100, 0], "GPIO14 only"),
+            ([0, 0, 100], "GPIO27 only"),
+            ([100, 100, 100], "all on"),
+            ([20, 0, 20], "dim mix"),
+            ([0, 0, 0], "off"),
+        ] {
+            for (id, level) in ids.iter().zip(levels) {
+                if let Some(s) = client.sign(&set(id, level)) {
+                    bt.send(&s);
+                    let (m, _) = bt.expect(2.0, |m| is_brightness(m, id, level));
+                    show_ok &= m.is_some();
+                } else {
+                    show_ok = false;
+                }
+            }
+            println!("      {name}");
+            thread::sleep(Duration::from_millis(900));
+        }
+        r.check(
+            "Colour show: every signed command confirmed by a Brightness event",
+            show_ok,
+            "missing confirmation",
+        );
+
+        // Reconnect replay (2A A-V6): set a level, reconnect, rediscover.
+        if let Some(s) = client.sign(&set(&ids[2], 40)) {
+            bt.send(&s);
+            let _ = bt.expect(2.0, |m| is_brightness(m, &ids[2], 40));
+        }
+        drop(bt);
+        match open_retry(bt_name, 20) {
+            Ok(mut bt) => {
+                thread::sleep(Duration::from_millis(500));
+                let (_, _, raw) = discover(&mut bt);
+                let replay = raw
+                    .iter()
+                    .any(|l| l.contains(&ids[2]) && l.contains("\"level\":40"));
+                r.check(
+                    "After reconnecting, rediscovery replays the real brightness (2A A-V6)",
+                    replay,
+                    &format!("{raw:?}"),
+                );
+                // A new connection starts unauthenticated.
+                bt.send(&set(&ids[2], 10));
+                let (m, _) = bt.expect(2.0, |m| {
+                    syslog_text(m).is_some_and(|(_, t, _)| t.contains("not authenticated"))
+                });
+                r.check(
+                    "A new connection is unauthenticated again",
+                    m.is_some(),
+                    "accepted",
+                );
+            }
+            Err(e) => r.check("Bluetooth reopens", false, &e),
+        }
     }
 
-    // Leave the device unprovisioned, as found.
+    // Always leave the device unprovisioned, even if mutual auth failed above.
     usb.send(&sys(SystemCommand::ClearKey {}));
     let (m, _) = usb.expect(3.0, |m| {
         matches!(m, ProtocolMessage::Auth(AuthMessage::KeyCleared { .. }))
@@ -518,6 +543,7 @@ fn scenario(usb: &str, bt_name: &str) {
     );
 
     println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+    r.fail
 }
 
 /// Windows can take several seconds to release an SPP port after it is closed.
@@ -534,9 +560,16 @@ fn open_retry(name: &str, secs: u64) -> Result<Port, String> {
 }
 
 /// The key survives a reboot (NVS), then is cleared.
-fn persist(usb_name: &str) {
+fn persist(usb_name: &str) -> u32 {
     let mut r = Report { pass: 0, fail: 0 };
-    let mut usb = Port::open(usb_name, false).unwrap();
+    let mut usb = match Port::open(usb_name, false) {
+        Ok(port) => port,
+        Err(error) => {
+            r.check("USB serial opens", false, &error);
+            println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+            return r.fail;
+        }
+    };
     usb.send(&sys(SystemCommand::ProvisionKey {}));
     let (m, _) = usb.expect(3.0, |m| {
         matches!(m, ProtocolMessage::Auth(AuthMessage::Key { .. }))
@@ -548,7 +581,14 @@ fn persist(usb_name: &str) {
     r.check("Provision before reboot", key.is_some(), "no key");
     drop(usb);
     thread::sleep(Duration::from_secs(1));
-    let mut usb = Port::open(usb_name, true).unwrap();
+    let mut usb = match Port::open(usb_name, true) {
+        Ok(port) => port,
+        Err(error) => {
+            r.check("USB serial reopens after reset", false, &error);
+            println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+            return r.fail;
+        }
+    };
     let boot = usb.drain(6.0);
     r.check(
         "After a reset the device reports a provisioned key",
@@ -572,18 +612,22 @@ fn persist(usb_name: &str) {
     r.check("ClearKey", m.is_some(), "no KeyCleared");
     drop(usb);
     thread::sleep(Duration::from_secs(1));
-    let usb = Port::open(usb_name, true).unwrap();
+    let usb = match Port::open(usb_name, true) {
+        Ok(port) => port,
+        Err(error) => {
+            r.check("USB serial reopens after clear", false, &error);
+            println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+            return r.fail;
+        }
+    };
     let boot = usb.drain(6.0);
     r.check(
         "After clearing and a reset the device reports no key",
         boot.iter().any(|l| l.contains("no key")),
         "no 'no key' line",
     );
-    println!(
-        "
-RESULT {} passed, {} failed",
-        r.pass, r.fail
-    );
+    println!("\nRESULT {} passed, {} failed", r.pass, r.fail);
+    r.fail
 }
 
 /// Prints the lookup names of the registrations in arrival order after a reset.
@@ -608,18 +652,46 @@ fn order(usb_name: &str, bt_name: &str) {
     println!("ORDER {}", names.join(","));
 }
 
+fn usage() -> ! {
+    eprintln!(
+        "usage: pinora-hardware-probe boot <usb> [secs] | scenario <usb> <bt> | persist <usb> | order <usb> <bt>"
+    );
+    std::process::exit(2);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("boot") => boot(
-            &args[2],
-            args.get(3).and_then(|s| s.parse().ok()).unwrap_or(10.0),
-        ),
-        Some("scenario") => scenario(&args[2], &args[3]),
-        Some("persist") => persist(&args[2]),
-        Some("order") => order(&args[2], &args[3]),
-        _ => eprintln!(
-            "usage: pinora-hardware-probe boot <usb> [secs] | scenario <usb> <bt> | persist <usb>"
-        ),
+    let failures = match args.get(1).map(String::as_str) {
+        Some("boot") => {
+            let Some(usb) = args.get(2) else { usage() };
+            let secs = args
+                .get(3)
+                .and_then(|s| s.parse::<f32>().ok())
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .unwrap_or(10.0);
+            boot(usb, secs);
+            0
+        }
+        Some("scenario") => {
+            let (Some(usb), Some(bt)) = (args.get(2), args.get(3)) else {
+                usage()
+            };
+            scenario(usb, bt)
+        }
+        Some("persist") => {
+            let Some(usb) = args.get(2) else { usage() };
+            persist(usb)
+        }
+        Some("order") => {
+            let (Some(usb), Some(bt)) = (args.get(2), args.get(3)) else {
+                usage()
+            };
+            order(usb, bt);
+            0
+        }
+        _ => usage(),
+    };
+    if failures > 0 {
+        std::process::exit(1);
     }
 }

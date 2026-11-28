@@ -122,3 +122,28 @@ fn limits_cannot_cross() {
     assert_eq!(servo.set_max_pivot(-5), 10);
     assert_eq!(servo.pivot_limits(), (10, 10));
 }
+
+#[test]
+fn extreme_pivot_limits_do_not_overflow() {
+    let mut servo = ServoPosition::new(&lidar_config());
+    servo.set_max_pivot(i32::MAX);
+    servo.set_min_pivot(i32::MIN);
+    servo.move_to(i32::MAX, ok).unwrap();
+    assert_eq!(servo.angle(), 180);
+    servo.move_to(i32::MIN, ok).unwrap();
+    assert_eq!(servo.angle(), 0);
+}
+
+#[test]
+fn inverted_capability_bounds_do_not_panic() {
+    let inverted = ServoCapability {
+        min_angle: 180,
+        max_angle: 0,
+        min_pivot: 90,
+        max_pivot: -90,
+        ..lidar_config()
+    };
+    let mut servo = ServoPosition::new(&inverted);
+    servo.move_to(30, ok).unwrap();
+    assert_eq!(servo.angle(), 120);
+}

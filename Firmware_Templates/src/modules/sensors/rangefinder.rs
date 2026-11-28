@@ -54,6 +54,12 @@ impl<'d> Rangefinder<'d> {
             .set_timing_budget_ms(33)
             .map_err(|error| anyhow::anyhow!("Failed to set VL53L1X timing budget: {error:?}"))?;
 
+        sensor
+            .set_inter_measurement_period_ms(33)
+            .map_err(|error| {
+                anyhow::anyhow!("Failed to set VL53L1X inter-measurement period: {error:?}")
+            })?;
+
         let rangefinder = Self {
             core: ModuleCore::new(ModuleType::Rangefinder, &manual_id, cluster_id, sender),
             sensor,
@@ -85,7 +91,7 @@ impl<'d> Rangefinder<'d> {
         Ok(())
     }
 
-    fn stop_ranging(&mut self) -> anyhow::Result<()> {
+    pub fn stop_ranging(&mut self) -> anyhow::Result<()> {
         if !self.is_ranging {
             return Ok(());
         }
@@ -161,7 +167,7 @@ impl<'d> Rangefinder<'d> {
 
     /// At most one failure SysLog per second: a broken bus fails on every tick.
     fn report_failure(&mut self, text: &str, raw_err: String) {
-        if let Admission::Admit { suppressed } = self.error_limit.admit(now_us() as u64) {
+        if let Admission::Admit { suppressed } = self.error_limit.admit(now_us()) {
             self.emit(ModuleEvent::SysLog(SysLogEvent {
                 text: with_suppressed(text, suppressed),
                 raw_err: Some(raw_err),
@@ -183,9 +189,13 @@ impl<'d> Module for Rangefinder<'d> {
                 }));
                 Ok(())
             }
-            // Between measurements, and already reported: neither is a failure.
-            Err(ModuleError::SensorNotReady | ModuleError::InvalidReading) => Ok(()),
-            Err(error) => Err(error),
+            // Between measurements, invalid readings, and rate-limited I2C failures are
+            // already reported above so `TickErrorReporter` does not double-log them.
+            Err(
+                ModuleError::SensorNotReady
+                | ModuleError::InvalidReading
+                | ModuleError::OperationFailed,
+            ) => Ok(()),
         }
     }
     fn core(&self) -> &ModuleCore {
@@ -225,6 +235,11 @@ impl<'d> Module for Rangefinder<'d> {
                 self.sensor
                     .set_timing_budget_ms(*milliseconds)
                     .map_err(|error| anyhow::anyhow!("Failed to set timing budget: {error:?}"))?;
+                self.sensor
+                    .set_inter_measurement_period_ms(*milliseconds)
+                    .map_err(|error| {
+                        anyhow::anyhow!("Failed to set inter-measurement period: {error:?}")
+                    })?;
 
                 self.timing_budget_ms = *milliseconds;
 

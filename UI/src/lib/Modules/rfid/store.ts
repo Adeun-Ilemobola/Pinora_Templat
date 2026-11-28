@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { IncomingCommand } from "../../IncomingCommand";
-import { RfidMode, RfidWriteState, RfidCommandSchema, RfidEvent } from "./schema";
+import { RfidMode, RfidWriteState, RfidEvent } from "./schema";
 
 type RfidInstance = {
   hasParent: boolean;
@@ -29,19 +29,17 @@ export function createRfid(hasParent: boolean, id: string, look_up_id: string): 
     readMode: () =>
       IncomingCommand({
         id,
-        command: { Rfid: RfidCommandSchema.parse({ ReadMode: {} }) },
+        command: { Rfid: { ReadMode: {} } },
       }),
     writeMode: () =>
       IncomingCommand({
         id,
-        command: { Rfid: RfidCommandSchema.parse({ WriteMode: {} }) },
+        command: { Rfid: { WriteMode: {} } },
       }),
     writePayload: (bytes: number[]) =>
       IncomingCommand({
         id,
-        command: {
-          Rfid: RfidCommandSchema.parse({ WritePayload: { data: bytes } }),
-        },
+        command: { Rfid: { WritePayload: { data: bytes } } },
       }),
     handleEvent: (event) => {
       if ("GetCard" in event)

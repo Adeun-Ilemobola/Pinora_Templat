@@ -16,4 +16,3 @@ pub mod manager;
 pub mod pairing_window;
 pub mod serial;
 pub mod wifi;
-//pub mod zigbee;

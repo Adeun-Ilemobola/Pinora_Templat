@@ -12,32 +12,52 @@
 //! but is the only one that can pair a device.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use serialport::SerialPort;
+use std::fmt;
+use std::io::{Read, Write};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use pinora_protocol::auth::AuthStatus;
 use pinora_protocol::framing::{Frame, LineFramer, MAX_LINE_BYTES};
 
-use crate::auth_link::{random_nonce, AuthLink, LinkKind, Outcome, AUTH_EVENT};
+use crate::auth_link::{
+    dispatch_outcomes, emit_auth_events, random_nonce, AuthLink, LinkKind, AUTH_EVENT,
+};
 use crate::device_keys::DeviceKeys;
 use crate::events::{emit_serialized, EventSink};
-use crate::line_classifier::{classify, ComLine};
-use std::io::{Read, Write};
-use std::time::Duration;
+use crate::line_classifier::{classify, ComLine, CONSOLE_EVENT, PROTOCOL_EVENT};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone)]
 pub(crate) enum TransportError {
     ConnectionFailed {
         message: String,
         raw_error: Option<String>,
     },
 }
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TransportError::ConnectionFailed {
+                message,
+                raw_error: Some(raw),
+            } => write!(f, "{message}: {raw}"),
+            TransportError::ConnectionFailed {
+                message,
+                raw_error: None,
+            } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
 
 /// Returned to the frontend by `start_port` on success (serialized as `"Connected"`;
 /// failures return the error message since Phase 3A).
@@ -47,7 +67,7 @@ pub(crate) enum ConnectionType {
 }
 
 /// Which kind of COM port is open; only USB serial gets the DTR/RTS reset pulse.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TransportType {
     Serial,
     Bluetooth,
@@ -86,119 +106,201 @@ impl ComLink {
     }
 }
 
+pub(crate) type LinkSlot = Arc<Mutex<Option<(u64, Arc<Mutex<ComLink>>)>>>;
+
+/// Owned reader handle returned by [`AppState::take_active`] so callers can join
+/// the reader thread without holding `Mutex<AppState>`.
+pub(crate) struct ActiveReader {
+    thread: Option<JoinHandle<()>>,
+    running: Arc<AtomicBool>,
+}
+
+impl ActiveReader {
+    pub(crate) fn shutdown(&mut self) {
+        self.running.store(false, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        log::info!("Shutting down connection");
+    }
+}
+
+impl Drop for ActiveReader {
+    fn drop(&mut self) {
+        if self.thread.is_some() {
+            self.shutdown();
+        }
+    }
+}
+
+pub(crate) type PortPair = (Box<dyn SerialPort>, Box<dyn SerialPort>);
+
+/// Opens and configures a serial/SPP port (including USB DTR/RTS reset pulse) without
+/// holding `Mutex<AppState>`.
+pub(crate) fn open_configured_port(
+    name: &str,
+    rate: u32,
+    transport: TransportType,
+) -> Result<PortPair, TransportError> {
+    if name.is_empty() || rate == 0 {
+        return Err(TransportError::ConnectionFailed {
+            message: "Serial port name or rate is not set".to_string(),
+            raw_error: None,
+        });
+    }
+    let mut port = serialport::new(name, rate)
+        .timeout(Duration::from_millis(10))
+        .open()
+        .map_err(|e| TransportError::ConnectionFailed {
+            message: "Failed to open serial port".to_string(),
+            raw_error: Some(e.to_string()),
+        })?;
+    if matches!(transport, TransportType::Serial) {
+        // USB control-line sequencing can reset the board; SPP virtual ports skip it.
+        port.write_data_terminal_ready(false)
+            .map_err(|e| TransportError::ConnectionFailed {
+                message: "Failed to set DTR".to_string(),
+                raw_error: Some(e.to_string()),
+            })?;
+        port.write_request_to_send(true)
+            .map_err(|e| TransportError::ConnectionFailed {
+                message: "Failed to assert RTS".to_string(),
+                raw_error: Some(e.to_string()),
+            })?;
+        std::thread::sleep(Duration::from_millis(100));
+        port.write_request_to_send(false)
+            .map_err(|e| TransportError::ConnectionFailed {
+                message: "Failed to release RTS".to_string(),
+                raw_error: Some(e.to_string()),
+            })?;
+    }
+    let reader_port = port
+        .try_clone()
+        .map_err(|e| TransportError::ConnectionFailed {
+            message: "Failed to clone serial port".to_string(),
+            raw_error: Some(e.to_string()),
+        })?;
+    Ok((port, reader_port))
+}
+
+/// Clears `slot` only if it still holds connection `id`.
+fn clear_slot_if_current(slot: &LinkSlot, id: u64) -> bool {
+    let Ok(mut guard) = slot.lock() else {
+        return false;
+    };
+    if guard.as_ref().map(|(current_id, _)| *current_id) == Some(id) {
+        *guard = None;
+        true
+    } else {
+        false
+    }
+}
+
 /// Managed Tauri state for the COM-port connection.
-#[derive(Default)]
 pub(crate) struct AppState {
-    reader_thread: Option<JoinHandle<()>>,
-    reader_running: Arc<AtomicBool>,
-    pub(crate) link: Option<Arc<Mutex<ComLink>>>,
-    pub(crate) name: String,
-    pub(crate) rate: u32,
+    active: Option<ActiveReader>,
+    link_slot: LinkSlot,
+    next_id: u64,
     keys: Arc<Mutex<DeviceKeys>>,
 }
+
 impl AppState {
     pub(crate) fn new(keys: Arc<Mutex<DeviceKeys>>) -> Self {
         Self {
-            reader_thread: None,
-            reader_running: Arc::new(AtomicBool::new(false)),
-            link: None,
-            name: String::new(),
-            rate: 0,
+            active: None,
+            link_slot: Arc::new(Mutex::new(None)),
+            next_id: 0,
             keys,
         }
     }
-    pub(crate) fn shutdown(&mut self) {
-        let had_connection = self.link.is_some() || self.reader_thread.is_some();
 
-        self.reader_running.store(false, Ordering::Relaxed);
+    /// Returns the active [`ComLink`] if a connection is currently open.
+    pub(crate) fn current_link(&self) -> Option<Arc<Mutex<ComLink>>> {
+        self.link_slot
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(_, link)| Arc::clone(link))
+    }
 
-        // The reader holds the other reference to the link; it is released when the
-        // reader thread ends.
-        self.link.take();
-
-        if let Some(thread) = self.reader_thread.take() {
-            let _ = thread.join();
+    /// Detaches the current connection and clears its link slot so the caller can
+    /// join the reader thread outside `Mutex<AppState>`.
+    pub(crate) fn take_active(&mut self) -> Option<ActiveReader> {
+        if let Ok(mut slot) = self.link_slot.lock() {
+            *slot = None;
         }
+        if let Some(active) = &self.active {
+            active.running.store(false, Ordering::Release);
+        }
+        self.active.take()
+    }
 
-        if had_connection {
-            log::info!("Shutting down connection");
+    pub(crate) fn shutdown(&mut self) {
+        if let Some(mut active) = self.take_active() {
+            active.shutdown();
         }
     }
 
     /// The current link's authentication status (`Idle` when no port is open).
     pub(crate) fn auth_status(&self) -> AuthStatus {
-        self.link
-            .as_ref()
+        self.current_link()
             .and_then(|link| link.lock().ok().map(|link| link.auth.status()))
             .unwrap_or(AuthStatus::Idle)
     }
 
-    /// Opens `self.name` at `self.rate` and starts the reader thread. Any previous
-    /// connection is shut down first.
-    pub fn connect(
+    /// Installs an already-opened port pair, spawns the reader thread, and starts
+    /// the Bluetooth handshake when applicable. Returns any previous reader to shut
+    /// down outside the lock, and rolls back cleanly if the initial write fails.
+    pub(crate) fn install_connection(
         &mut self,
-        app: Arc<AppHandle>,
+        app: AppHandle,
+        port: Box<dyn SerialPort>,
+        mut reader_port: Box<dyn SerialPort>,
         transport: TransportType,
-    ) -> Result<(), TransportError> {
-        self.shutdown();
+    ) -> Result<(Option<ActiveReader>, AuthStatus), TransportError> {
+        let nonce = if transport == TransportType::Bluetooth {
+            Some(
+                random_nonce().map_err(|error| TransportError::ConnectionFailed {
+                    message: "Could not generate a nonce".to_string(),
+                    raw_error: Some(error),
+                })?,
+            )
+        } else {
+            None
+        };
 
-        if self.name.is_empty() || self.rate == 0 {
-            return Err(TransportError::ConnectionFailed {
-                message: "Serial port name or rate is not set".to_string(),
-                raw_error: None,
-            });
-        }
-        let mut port = serialport::new(self.name.clone(), self.rate)
-            .timeout(Duration::from_millis(10))
-            .open()
-            .map_err(|e| TransportError::ConnectionFailed {
-                message: "Failed to open serial port".to_string(),
-                raw_error: Some(e.to_string()),
-            })?;
-        if matches!(transport, TransportType::Serial) {
-            // USB control-line sequencing can reset the board; SPP virtual ports skip it.
-            port.write_data_terminal_ready(false).map_err(|e| {
-                TransportError::ConnectionFailed {
-                    message: "Failed to set DTR".to_string(),
-                    raw_error: Some(e.to_string()),
-                }
-            })?;
-            port.write_request_to_send(true)
-                .map_err(|e| TransportError::ConnectionFailed {
-                    message: "Failed to assert RTS".to_string(),
-                    raw_error: Some(e.to_string()),
-                })?;
-            std::thread::sleep(Duration::from_millis(100));
-            port.write_request_to_send(false)
-                .map_err(|e| TransportError::ConnectionFailed {
-                    message: "Failed to release RTS".to_string(),
-                    raw_error: Some(e.to_string()),
-                })?;
-        }
-        let mut reader_port = port
-            .try_clone()
-            .map_err(|e| TransportError::ConnectionFailed {
-                message: "Failed to clone serial port".to_string(),
-                raw_error: Some(e.to_string()),
-            })?;
+        let previous = self.take_active();
 
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
         let link = Arc::new(Mutex::new(ComLink {
             writer: port,
             auth: AuthLink::new(transport.link_kind()),
         }));
-        let running = Arc::clone(&self.reader_running);
-        let reader_link = Arc::clone(&link);
-        let reader_keys = Arc::clone(&self.keys);
-        let reader_app = Arc::clone(&app);
+        let running = Arc::new(AtomicBool::new(true));
 
-        running.store(true, Ordering::Relaxed);
+        if let Ok(mut slot) = self.link_slot.lock() {
+            *slot = Some((id, Arc::clone(&link)));
+        }
+
+        let reader_running = Arc::clone(&running);
+        let reader_link = Arc::clone(&link);
+        let reader_slot = Arc::clone(&self.link_slot);
+        let reader_keys = Arc::clone(&self.keys);
+        let reader_app = app.clone();
+
         // The cloned handle owns reads; complete lines are classified and forwarded.
         let reader_thread = std::thread::spawn(move || {
             let mut buffer = [0u8; 1024];
             let mut framer = LineFramer::new(MAX_LINE_BYTES);
 
-            while running.load(Ordering::Relaxed) {
+            while reader_running.load(Ordering::Acquire) {
                 let count = match reader_port.read(&mut buffer) {
+                    Ok(0) => {
+                        // Guard against 100% CPU busy-spin on POSIX EOF/empty reads.
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     Ok(count) => count,
                     Err(error)
                         if matches!(
@@ -206,13 +308,17 @@ impl AppState {
                             std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
                         ) =>
                     {
-                        0
+                        continue;
                     }
                     Err(error) => {
-                        // A read error after a deliberate shutdown is not reported.
+                        // Release the dead COM handle immediately so Wi-Fi fallback
+                        // and OS port release do not wait for a manual `stop_port`.
                         log::warn!("Port read failed: {error}");
-                        if running.load(Ordering::Relaxed) {
-                            let _ = reader_app.emit(transport.connection_event(), "Disconnected");
+                        clear_slot_if_current(&reader_slot, id);
+                        if reader_running.load(Ordering::Acquire) {
+                            reader_app
+                                .emit_text(transport.connection_event(), "Disconnected".into());
+                            emit_serialized(&reader_app, AUTH_EVENT, &AuthStatus::Idle);
                         }
                         break;
                     }
@@ -220,7 +326,7 @@ impl AppState {
                 for frame in framer.push(&buffer[..count]) {
                     match frame {
                         Frame::Line(line) => {
-                            handle_line(&line, reader_app.as_ref(), &reader_link, &reader_keys)
+                            handle_line(&line, &reader_app, &reader_link, &reader_keys)
                         }
                         Frame::Overflow => {
                             log::warn!("COM line longer than {MAX_LINE_BYTES} bytes; discarded")
@@ -230,71 +336,82 @@ impl AppState {
             }
         });
 
-        self.link = Some(Arc::clone(&link));
-        self.reader_thread = Some(reader_thread);
+        self.active = Some(ActiveReader {
+            thread: Some(reader_thread),
+            running,
+        });
 
         // Start the handshake on Bluetooth once the reader is listening.
-        let nonce = random_nonce().map_err(|error| TransportError::ConnectionFailed {
-            message: "Could not generate a nonce".to_string(),
-            raw_error: Some(error),
-        })?;
-        let mut guard = link.lock().map_err(|_| TransportError::ConnectionFailed {
-            message: "Connection state poisoned".to_string(),
-            raw_error: None,
-        })?;
-        if let Some(begin) = guard.auth.begin(nonce) {
-            guard
-                .write_line(&begin)
-                .map_err(|e| TransportError::ConnectionFailed {
-                    message: "Failed to start authentication".to_string(),
-                    raw_error: Some(e.to_string()),
-                })?;
-            emit_serialized(app.as_ref(), AUTH_EVENT, &guard.auth.status());
-        }
-        drop(guard);
+        let status = match nonce {
+            Some(nonce) => {
+                let write_result = {
+                    let mut guard = link.lock().map_err(|_| TransportError::ConnectionFailed {
+                        message: "Connection state poisoned".to_string(),
+                        raw_error: None,
+                    })?;
+                    match guard.auth.begin(nonce) {
+                        Some(begin) => guard.write_line(&begin).map(|()| guard.auth.status()),
+                        None => Ok(guard.auth.status()),
+                    }
+                };
+                match write_result {
+                    Ok(status) => status,
+                    Err(error) => {
+                        // Roll back the reader thread and link slot so a failed
+                        // connect never leaks background tasks or COM handles.
+                        self.shutdown();
+                        return Err(TransportError::ConnectionFailed {
+                            message: "Failed to start authentication".to_string(),
+                            raw_error: Some(error.to_string()),
+                        });
+                    }
+                }
+            }
+            None => AuthStatus::Idle,
+        };
 
-        Ok(())
+        Ok((previous, status))
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
 /// Forwards one COM line to the WebView, or handles it here if it is an `Auth`
 /// message (handshake replies, pairing results). Lock order: link, then keys.
+/// WebView events are emitted after releasing transport locks.
 pub(crate) fn handle_line<S: EventSink>(
     line: &[u8],
     sink: &S,
     link: &Mutex<ComLink>,
     keys: &Mutex<DeviceKeys>,
 ) {
-    let classified = classify(line);
-    let ComLine::Auth(message) = classified else {
-        if let (Some(event), Some(text)) = (classified.event_name(), classified.into_text()) {
-            sink.emit_text(event, text);
-        }
-        return;
-    };
-    let Ok(mut link) = link.lock() else {
-        return;
-    };
-    let outcomes = match keys.lock() {
-        Ok(mut keys) => link.auth.on_auth_message(message, &mut keys),
-        Err(_) => return,
-    };
-    for outcome in outcomes {
-        match outcome {
-            Outcome::Reply(reply) => {
-                if let Err(error) = link.write_line(&reply) {
-                    log::warn!("Could not answer the device: {error}");
-                }
-            }
-            Outcome::Status(status) => emit_serialized(sink, AUTH_EVENT, &status),
-            Outcome::Pairing(event) => emit_serialized(sink, AUTH_EVENT, &event),
+    match classify(line) {
+        ComLine::Protocol(text) => sink.emit_text(PROTOCOL_EVENT, text),
+        ComLine::Console(text) => sink.emit_text(CONSOLE_EVENT, text),
+        ComLine::Auth(message) => {
+            let events = {
+                let Ok(mut link) = link.lock() else {
+                    return;
+                };
+                let outcomes = match keys.lock() {
+                    Ok(mut keys) => link.auth.on_auth_message(message, &mut keys),
+                    Err(_) => return,
+                };
+                dispatch_outcomes(outcomes, |reply| link.write_line(reply))
+            };
+            emit_auth_events(sink, events);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::TransportType;
+    use super::{clear_slot_if_current, LinkSlot, TransportError, TransportType};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn each_transport_reports_its_own_disconnect_event() {
@@ -303,5 +420,31 @@ mod tests {
             TransportType::Bluetooth.connection_event(),
             "bluetoothConnection"
         );
+    }
+
+    #[test]
+    fn transport_error_displays_human_readable_message() {
+        let with_raw = TransportError::ConnectionFailed {
+            message: "Failed to open serial port".into(),
+            raw_error: Some("Access denied".into()),
+        };
+        assert_eq!(
+            with_raw.to_string(),
+            "Failed to open serial port: Access denied"
+        );
+        let without_raw = TransportError::ConnectionFailed {
+            message: "Serial port name or rate is not set".into(),
+            raw_error: None,
+        };
+        assert_eq!(
+            without_raw.to_string(),
+            "Serial port name or rate is not set"
+        );
+    }
+
+    #[test]
+    fn clear_slot_if_current_respects_generation_id() {
+        let slot: LinkSlot = Arc::new(Mutex::new(None));
+        assert!(!clear_slot_if_current(&slot, 1));
     }
 }

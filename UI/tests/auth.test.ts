@@ -4,7 +4,7 @@
 //
 // Run from UI/: `bun test`.
 import { describe, expect, test } from "bun:test";
-import { AUTH_PROTOCOL_VERSION, DeviceAuthSchema, describeAuth } from "../src/lib/auth";
+import { AUTH_PROTOCOL_VERSION, DeviceAuthSchema, canSendCommands, describeAuth } from "../src/lib/auth";
 
 const device = "a1b2c3d4e5f6";
 
@@ -58,5 +58,44 @@ describe("describeAuth", () => {
 
   test("never throws without a status", () => {
     expect(describeAuth(null, null, null).tone).toBe("info");
+  });
+});
+
+describe("canSendCommands", () => {
+  test("blocks when disconnected", () => {
+    expect(canSendCommands("Disconnected", "Serial", null).allowed).toBe(false);
+  });
+
+  test("allows USB serial when connected regardless of radio auth state", () => {
+    expect(canSendCommands("Connected", "Serial", null)).toEqual({ allowed: true, reason: null });
+    expect(canSendCommands("Connected", "Serial", { state: "NoKey", device_id: device })).toEqual({
+      allowed: true,
+      reason: null,
+    });
+  });
+
+  test("allows wireless transports when Authenticated or Unprovisioned, and blocks read-only/failed auth states", () => {
+    expect(canSendCommands("Connected", "Bluetooth", { state: "Authenticated", device_id: device })).toEqual({
+      allowed: true,
+      reason: null,
+    });
+    expect(canSendCommands("Connected", "Wi-Fi", { state: "Authenticated", device_id: device })).toEqual({
+      allowed: true,
+      reason: null,
+    });
+    expect(canSendCommands("Connected", "Bluetooth", { state: "Unprovisioned", device_id: device })).toEqual({
+      allowed: true,
+      reason: null,
+    });
+    for (const status of [
+      { state: "Pending" as const },
+      { state: "NoKey" as const, device_id: device },
+      { state: "DeviceRejected" as const, device_id: device },
+      { state: "Failed" as const, reason: "timeout" },
+    ]) {
+      const result = canSendCommands("Connected", "Bluetooth", status);
+      expect(result.allowed).toBe(false);
+      expect(result.reason).toBeTruthy();
+    }
   });
 });

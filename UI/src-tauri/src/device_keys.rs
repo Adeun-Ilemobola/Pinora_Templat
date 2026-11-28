@@ -50,9 +50,10 @@ impl DeviceKeys {
     }
 
     pub(crate) fn get(&self, device_id: &str) -> Option<Key> {
+        let id = device_id.to_ascii_lowercase();
         self.file
             .devices
-            .get(device_id)
+            .get(&id)
             .and_then(|hex| Key::from_hex(hex))
     }
 
@@ -64,19 +65,33 @@ impl DeviceKeys {
         if !is_device_id(device_id) {
             return Err(format!("Invalid device id {device_id:?}"));
         }
-        self.file
-            .devices
-            .insert(device_id.to_string(), key.to_hex());
-        self.save()
+        let id = device_id.to_ascii_lowercase();
+        let previous = self.file.devices.insert(id.clone(), key.to_hex());
+        if let Err(error) = self.save() {
+            match previous {
+                Some(old) => {
+                    self.file.devices.insert(id, old);
+                }
+                None => {
+                    self.file.devices.remove(&id);
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Returns whether the device was known.
     pub(crate) fn remove(&mut self, device_id: &str) -> Result<bool, String> {
-        let known = self.file.devices.remove(device_id).is_some();
-        if known {
-            self.save()?;
+        let id = device_id.to_ascii_lowercase();
+        let Some(previous) = self.file.devices.remove(&id) else {
+            return Ok(false);
+        };
+        if let Err(error) = self.save() {
+            self.file.devices.insert(id, previous);
+            return Err(error);
         }
-        Ok(known)
+        Ok(true)
     }
 
     fn save(&self) -> Result<(), String> {
@@ -89,8 +104,27 @@ impl DeviceKeys {
         let json = serde_json::to_vec_pretty(&self.file).map_err(|error| error.to_string())?;
         // Write a sibling file, then rename, so a crash never leaves a truncated file.
         let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, json).map_err(|error| error.to_string())?;
+        write_private_file(&temp, &json).map_err(|error| error.to_string())?;
         std::fs::rename(&temp, path).map_err(|error| error.to_string())
+    }
+}
+
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
     }
 }
 
@@ -138,6 +172,20 @@ mod tests {
         let mut keys = DeviceKeys::default();
         let key = Key::from_bytes([1; KEY_BYTES]);
         assert!(keys.insert("../../etc", &key).is_err());
-        assert!(keys.insert("a1b2c3d4e5f6", &key).is_ok());
+        assert!(keys.insert("A1B2C3D4E5F6", &key).is_ok());
+        assert_eq!(keys.get("a1b2c3d4e5f6"), Some(key));
+    }
+
+    #[test]
+    fn failed_save_rolls_back_in_memory_keys() {
+        // Point `path` at an existing directory so `rename` fails reliably.
+        let dir = temp_path("rollback-dir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut keys = DeviceKeys::load(dir.clone());
+        let key = Key::from_bytes([5; KEY_BYTES]);
+        assert!(keys.insert("a1b2c3d4e5f6", &key).is_err());
+        assert!(keys.get("a1b2c3d4e5f6").is_none());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

@@ -12,8 +12,8 @@ type LedInstance = {
 };
 
 export interface LedModule extends LedInstance {
-  toggle: () => void;
-  setBrightness: (v: number) => void;
+  toggle: () => Promise<unknown>;
+  setBrightness: (v: number) => Promise<unknown>;
   handleEvent: (event: LedEvent) => void;
 }
 
@@ -28,34 +28,27 @@ export function createLed(
     kind: "Led",
     state: null,
     look_up_id,
-    toggle: () => {
-      const payload = {
+    toggle: () =>
+      IncomingCommand({
         id,
         command: {
           Led: {
             Toggle: {},
           },
         },
-      };
-      IncomingCommand(payload);
-    },
-    setBrightness: (v) => {
-      const payload = {
+      }),
+    setBrightness: (v) =>
+      IncomingCommand({
         id,
         command: {
           Led: {
             SetState: { state: v },
           },
         },
-      };
-      IncomingCommand(payload);
-    },
+      }),
     handleEvent: (event: LedEvent) => {
       const [key, value] = Object.entries(event)[0];
-      // Handle incoming events for the LED module
-
       if (key === "Brightness") {
-        console.log("[LedModule - CORE] Brightness level:", value.level);
         set({ state: value.level });
       }
     },

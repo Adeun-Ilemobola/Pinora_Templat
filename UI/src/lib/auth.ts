@@ -28,8 +28,43 @@ export type AuthTone = "ok" | "info" | "warning" | "error";
 
 export type AuthSummary = { tone: AuthTone; title: string; detail: string };
 
+export type CommandEligibility = { allowed: boolean; reason: string | null };
+
 /** First protocol version with authentication. */
 export const AUTH_PROTOCOL_VERSION = 2;
+
+/** Whether write commands should be enabled for the active connection and auth state.
+ *  Supplements backend enforcement; never blocks USB serial connections. */
+export function canSendCommands(
+  portStat: string,
+  transport: "Serial" | "Bluetooth" | "Wi-Fi" | null,
+  auth: DeviceAuth | null,
+): CommandEligibility {
+  if (portStat !== "Connected") {
+    return { allowed: false, reason: "Connect to a device to send commands." };
+  }
+  if (transport === "Serial") {
+    return { allowed: true, reason: null };
+  }
+  switch (auth?.state ?? "Idle") {
+    case "Pending":
+      return { allowed: false, reason: "Waiting for device authentication to finish." };
+    case "NoKey":
+      return {
+        allowed: false,
+        reason: "Read-only connection: pair this device over USB serial to send commands.",
+      };
+    case "DeviceRejected":
+      return {
+        allowed: false,
+        reason: "Device not recognized: re-pair over USB serial before sending commands.",
+      };
+    case "Failed":
+      return { allowed: false, reason: `Authentication failed: ${reason(auth)}` };
+    default:
+      return { allowed: true, reason: null };
+  }
+}
 
 /** What to show for the current authentication state. Never throws. */
 export function describeAuth(

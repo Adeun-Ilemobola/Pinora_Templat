@@ -21,12 +21,9 @@ pub use pins::*;
 pub use system_info::print_esp_system_info;
 pub use timing::*;
 
-pub use esp_idf_svc::hal::delay::FreeRtos;
 pub use esp_idf_svc::hal::gpio::*;
 pub use esp_idf_svc::hal::i2c;
 pub use esp_idf_svc::hal::i2c::{I2c, I2cConfig, I2cDriver, I2cError};
 pub use esp_idf_svc::hal::ledc;
 pub use esp_idf_svc::hal::peripherals::Peripherals;
-pub use esp_idf_svc::hal::uart::UartDriver;
 pub use esp_idf_svc::hal::units::*;
-pub use esp_idf_svc::partition::*;

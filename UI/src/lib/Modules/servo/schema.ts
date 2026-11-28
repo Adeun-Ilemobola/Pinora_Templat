@@ -1,39 +1,29 @@
 import { z } from "zod";
 
-export const ServoCapabilitySchema = z.object({
-  max_angle: z.number(),
-  min_angle: z.number(),
-  offset: z.number(),
-  min_pivot: z.number(),
-  max_pivot: z.number(),
-  pulse_min: z.number(),
-  pulse_max: z.number(),
-});
-
-export type ServoCapability = z.infer<typeof ServoCapabilitySchema>;
+const i32 = z.number().int().min(-2_147_483_648).max(2_147_483_647);
 
 export const ServoEventSchema = z.union([
-  z.object({
-    GetAngle: z.object({
-      angle: z.number(),
+  z.strictObject({
+    GetAngle: z.strictObject({
+      angle: i32,
     }),
   }),
 
-  z.object({
-    GetMinPivot: z.object({
-      min_pivot: z.number(),
+  z.strictObject({
+    GetMinPivot: z.strictObject({
+      min_pivot: i32,
     }),
   }),
 
-  z.object({
-    GetMaxPivot: z.object({
-      max_pivot: z.number(),
+  z.strictObject({
+    GetMaxPivot: z.strictObject({
+      max_pivot: i32,
     }),
   }),
 
-  z.object({
-    GetOffset: z.object({
-      angle: z.number(),
+  z.strictObject({
+    GetOffset: z.strictObject({
+      angle: i32,
     }),
   }),
 ]);
@@ -41,21 +31,21 @@ export const ServoEventSchema = z.union([
 export type ServoEvent = z.infer<typeof ServoEventSchema>;
 
 export const ServoCommandSchema = z.union([
-  z.object({
-    SetAngle: z.object({
-      angle: z.number(),
+  z.strictObject({
+    SetAngle: z.strictObject({
+      angle: i32,
     }),
   }),
 
-  z.object({
-    SetMinPivot: z.object({
-      min_pivot: z.number(),
+  z.strictObject({
+    SetMinPivot: z.strictObject({
+      min_pivot: i32,
     }),
   }),
 
-  z.object({
-    SetMaxPivot: z.object({
-      max_pivot: z.number(),
+  z.strictObject({
+    SetMaxPivot: z.strictObject({
+      max_pivot: i32,
     }),
   }),
 ]);

@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { IncomingCommand } from "../../IncomingCommand";
-import { RangefinderDistanceMode, RangefinderCommandSchema, RangefinderEvent } from "./schema";
+import { RangefinderDistanceMode, RangefinderEvent } from "./schema";
 
 type RangefinderInstance = {
   hasParent: boolean;
@@ -42,32 +42,22 @@ export function createRangefinder(
     startRanging: () =>
       IncomingCommand({
         id,
-        command: {
-          Rangefinder: RangefinderCommandSchema.parse("StartRanging"),
-        },
+        command: { Rangefinder: "StartRanging" },
       }),
     stopRanging: () =>
       IncomingCommand({
         id,
-        command: { Rangefinder: RangefinderCommandSchema.parse("StopRanging") },
+        command: { Rangefinder: "StopRanging" },
       }),
     setTimingBudget: (milliseconds: number) =>
       IncomingCommand({
         id,
-        command: {
-          Rangefinder: RangefinderCommandSchema.parse({
-            SetTimingBudget: { milliseconds },
-          }),
-        },
+        command: { Rangefinder: { SetTimingBudget: { milliseconds } } },
       }),
     setDistanceMode: (mode: RangefinderDistanceMode) =>
       IncomingCommand({
         id,
-        command: {
-          Rangefinder: RangefinderCommandSchema.parse({
-            SetDistanceMode: { mode },
-          }),
-        },
+        command: { Rangefinder: { SetDistanceMode: { mode } } },
       }),
     handleEvent: (event) => {
       if ("Range" in event)

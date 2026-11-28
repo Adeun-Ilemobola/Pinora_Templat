@@ -105,6 +105,14 @@ impl Histogram {
         self.max_us
     }
 
+    /// Resets all buckets and accumulators in place (avoids a 1.7 KiB stack temporary).
+    pub fn reset(&mut self) {
+        self.counts.fill(0);
+        self.total = 0;
+        self.sum_us = 0;
+        self.max_us = 0;
+    }
+
     /// Upper bound of the bucket holding the `percent`-th percentile (100 µs
     /// resolution).
     pub fn percentile_us(&self, percent: u64) -> u64 {
@@ -160,9 +168,9 @@ impl LoopStats {
             return None;
         }
         let line = self.summary();
-        let last_start = self.last_start;
-        *self = Self::default();
-        self.last_start = last_start;
+        self.period.reset();
+        self.work.reset();
+        self.overruns = 0;
         self.window_start = Some(now);
         Some(line)
     }

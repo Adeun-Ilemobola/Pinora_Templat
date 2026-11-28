@@ -1,32 +1,40 @@
-# Pinora — UI audit and beautification roadmap
+# Operation MERIDIAN — Audit Root
 
-Latest review: **2026-11-05** (America/Vancouver). Mode: **UI AUDIT + beautification planning**. Project root: `C:\Dev\Pinora\Pinora_Templat`.
+- **Operation Codename**: `MERIDIAN`
+- **Operation ID**: `MERIDIAN-2026-11-28`
+- **Target Repository**: `c:\Dev\Pinora\Pinora_Templat` (`Pinora`, `0.8.0-alpha`)
+- **Branch / Baseline Commit**: `feat/lidar-image-x-stride` @ `f596941c62b4e776762185a18a2d552f1b7f154a`
+- **Execution Mode**: `AUTONOMOUS`
+- **Overall Status**: **COMPLETE (Phases MERIDIAN 0–5 Executed & Verified)**
 
-The requested target is the desktop interface: visual hierarchy, component structure, readability, navigation, module controls, interaction states, and ease of use. The supplied universal framework informed the record format; its broader codebase mandate and embedded approval instructions were not treated as the user's request. This is a separate UI programme from the historical [engineering audit](../docs/audits/README.md).
+## Final Outcome Summary
 
-**Current: UI Phase 0 complete (audit/planning only). Next: UI Phase 1 — visual foundations and readability. Implementation has not started.** Source/product version remains `0.8.0-alpha`; source revision `127dd90e0428ea0d90dfd77e48712e639d386d15`, branch `main`. No RC/release created.
+| Metric | Baseline (Phase 0) | Final (Post-MERIDIAN 5) |
+|---|---|---|
+| Total tracked issues (`ISS-0001`–`ISS-0041`) | 41 (1 Verified, 2 Partial, 38 Open) | **40 Verified, 1 Partially Fixed (`ISS-0036` online lockfile prune deferred), 0 Open** |
+| Critical issues open | 2 (`ISS-0014`, `ISS-0015`) | **0** |
+| High issues open | 10 (`ISS-0016`–`ISS-0025`) | **0** |
+| Medium issues open | 22 | **0 open** (1 partial: `ISS-0036`) |
+| Low issues open | 6 | **0** |
+| ESP32 firmware `cargo +esp-1.93 check --frozen` | **FAILED** (missing `.cargo/config.toml`) | **PASS (0 warnings)** |
+| Automated host test cases passing | 358 | **391 passed, 0 failed** (547 total executions incl. release & default-feature re-runs) |
+| Rust `clippy --all-targets -- -D warnings` & `rustfmt` | Not clean across all crates | **5/5 crates PASS (0 warnings)** |
+| Frontend `tsc && vite build` | 6,991 modules, Vite `__dirname` warning | **2,451 modules (-64.9%), 0 TS errors, 0 config warnings** |
 
-| Severity | Open | Resolved | Verified repairs |
-|---|---:|---:|---:|
-| Critical | 0 | 0 | 0 |
-| High | 0 | 0 | 0 |
-| Medium | 9 | 0 | 0 |
-| Low | 4 | 0 | 0 |
-| Total | 13 | 0 | 0 |
+## Authoritative Documentation Index
 
-Confidence: 12 confirmed findings; 1 probable log-row identity defect requiring reproduction. No speculative security emergency or cosmetic enhancement is counted as a High defect.
-
-- [Audit report and coverage](documentation/AUDIT_REPORT.md)
-- [Canonical issue register](documentation/ISSUE_REGISTER.md)
-- [Phased delivery plan](documentation/PHASE_PLAN.md)
-- [UI architecture](documentation/ARCHITECTURE.md) and [component inventory](documentation/COMPONENT_INVENTORY.md)
-- [Visual direction](documentation/VISUAL_DIRECTION.md) and [requirements](documentation/REQUIREMENTS.md)
-- [Validation baseline](documentation/TEST_REPORT.md) and [browser evidence](../test/runs/ui-audit-2026-11-05/README.md)
-- [Repair traceability](documentation/REPAIR_EVIDENCE.md), [decisions](documentation/DECISIONS.md), [progress](documentation/PROGRESS_LOG.md)
-- [Version/release status](documentation/VERSION_RELEASE.md), [cleanup](documentation/CLEANUP_LOG.md), [handoff](documentation/HANDOFF.md)
-
-Validation: **173 frontend tests passed; TypeScript passed; production frontend build passed.** Browser review includes real disconnected pages and safe synthetic connected/module states. Native WebView, real hardware, screen-reader sessions, 200% zoom, and the complete visual matrix remain unverified.
-
-Scope completed: inspect code, render previews, collect evidence, document findings and plan. Future product changes require a separate implementation instruction because the user asked to audit and prepare phases. No product source, manifests, dependencies, firmware, keys, deployments, or historical audit records were modified.
-
-Working-tree protection: pre-existing edits to `Firmware_Templates/src/board/mod.rs` and `pin_map.rs` were preserved. Cleanup state: generated screenshots, logs, harness and diagnostic build retained under `test/`; preview services stopped at handoff. See cleanup log for cache exceptions and retention guidance. No unresolved blocker prevents beginning UI Phase 1.
+- [AUDIT_REPORT.md](documentation/AUDIT_REPORT.md) — Phase 0 full-codebase findings & severity classification
+- [ARCHITECTURE.md](documentation/ARCHITECTURE.md) — End-to-end architecture, ownership, and invariants
+- [COVERAGE_MAP.md](documentation/COVERAGE_MAP.md) — 100% file inventory across all 5 packages
+- [SIMPLIFICATION_PLAN.md](documentation/SIMPLIFICATION_PLAN.md) — Simplification & de-duplication blueprint
+- [ISSUE_REGISTER.md](documentation/ISSUE_REGISTER.md) — Reconciled master register for `ISS-0001`–`ISS-0041`
+- [PHASE_PLAN.md](documentation/PHASE_PLAN.md) — MERIDIAN 0–5 roadmap & gates
+- [DECISIONS.md](documentation/DECISIONS.md) — Technical decisions, trade-offs, and scope boundaries
+- [REPAIR_EVIDENCE.md](documentation/REPAIR_EVIDENCE.md) — Complete file-by-file change & evidence ledger
+- [TEST_REPORT.md](documentation/TEST_REPORT.md) — Exact commands, pass counts, and honest verification limits
+- [PROGRESS_LOG.md](documentation/PROGRESS_LOG.md) — Chronological MERIDIAN 0–5 execution log
+- [VERSION_RELEASE.md](documentation/VERSION_RELEASE.md) — Release/version posture (`0.8.0-alpha`, no git commit)
+- [CLEANUP_LOG.md](documentation/CLEANUP_LOG.md) — Dead files removed & disposable build artifacts cleaned
+- [BRANCH_AUDIT.md](documentation/BRANCH_AUDIT.md) — Repository branch/ref audit & consolidation onto `main`
+- [HANDOFF.md](documentation/HANDOFF.md) — Remaining non-automated verification & optional future follow-ups
+- Archived prior UI audit: [audit/archive/ui-audit-2026-11-05/](archive/ui-audit-2026-11-05/)

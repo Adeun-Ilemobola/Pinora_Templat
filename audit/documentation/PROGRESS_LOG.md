@@ -1,21 +1,24 @@
-# UI programme progress
+# Progress Log — Operation MERIDIAN
 
-## 2026-11-05 — UI Phase 0 complete
-
-Requested: UI-focused audit of structure, visuals and components, with readable phased beautification work. Read supplied framework as reference; narrowed scope to user intent.
-
-Inspected frontend architecture, three routes, all nine module views, shared/domain components, relevant state/command/log boundaries, Tauri window/config and earlier audit context. Protected the two existing board edits.
-
-Rendered original disconnected frontend and an isolated synthetic connected/module preview; gathered screenshots, DOM/AX observations, contrast measurements, read-only/partial-LiDAR/name evidence, sidebar persistence and log search/details behavior.
-
-Baseline: 173 frontend tests passed; TypeScript exit 0; isolated production frontend build exit 0 with documented warnings. Findings: 9 Medium, 4 Low; 12 Confirmed, 1 Probable; all Open.
-
-Created audit documentation, per-issue records, component inventory, visual direction, requirements and five proposed implementation phases. Added only audit/test/release workspace artifacts. No product source/version/dependency changes, release or hardware actions.
-
-Cleanup/retention: screenshots, diagnostics, fixture and test build retained; preview servers stopped; viewport reset and dark preview restored. Vite cache/intermediate exceptions documented in cleanup log.
-
-Next: UI Phase 1, upon an implementation instruction. Native and full interaction validation remains future work as documented.
-
-## 2026-11-05 — audit commit and push authorized
-
-The user separately requested committing and pushing the completed audit work. Delivery scope is limited to audit/, test/ evidence and fixtures, and release/README.md. Generated build/dependency caches stay ignored; the two pre-existing firmware edits remain outside the commit. This request does not authorize UI Phase 1 implementation. Git history and the remote branch record the resulting delivery revision; the audit's source baseline remains 127dd90e0428ea0d90dfd77e48712e639d386d15.
+- **2026-11-28 — MERIDIAN 0 (Audit & Planning — COMPLETE)**:
+  - Archived prior 2026-11-05 UI audit verbatim to `audit/archive/ui-audit-2026-11-05/`.
+  - Completed 100% file-by-file codebase inspection across `protocol`, `Firmware_Templates`, `UI/src-tauri`, `UI/src`, `UI/tests`, `tests/firmware-host`, `tests/hardware-probe`, and root configs/docs.
+  - Preserved `ISS-0001`–`ISS-0013` and authored `ISS-0014`–`ISS-0041` (41 total issues) plus all Phase 0 documentation records.
+- **2026-11-28 — MERIDIAN 1 (Build, Protocol, Tauri Backend, Hardware Probe — COMPLETE)**:
+  - Restored `Firmware_Templates/.cargo/config.toml` (`ISS-0014`) and verified `cargo +esp-1.93 check --frozen`.
+  - Hardened `protocol` framing/auth/MSRV (`ISS-0027`), `UI/src-tauri` serial/Wi-Fi/auth/keys/BT-ports/IPC (`ISS-0016`, `ISS-0017`, `ISS-0018`, `ISS-0026`, `ISS-0038`), and `tests/hardware-probe` (`ISS-0025`).
+  - Verified all Rust checks, clippy (`-D warnings`), formatting, and loopback Wi-Fi tests.
+- **2026-11-28 — MERIDIAN 2 (Firmware Concurrency, Runtime & Modules — COMPLETE)**:
+  - **2A**: Fixed Bluetooth SPP callback blocking / unbounded queue / O(n²) drain (`ISS-0015`), Wi-Fi auth deadline & bounded `replies` (`ISS-0021`), `device_key::provision()` cache sync (`ISS-0022`), and transport manager/serial/console bounds & simplification (`ISS-0029`).
+  - **2B**: Unified firmware timing & `TickErrorReporter` on `u64` µs, boxed `LoopStats`, and bounded `Wait::Block` (`ISS-0028`).
+  - **2C**: Hardened `ServoPosition`, `Rangefinder`, `Lidar`, `Stepper`, `RemoteReceiver`, `RFID`, `IMU`, `Button`, and `JoyStick`; removed dead code and `pre-script.rhai` (`ISS-0023`, `ISS-0024`, `ISS-0030`, `ISS-0039`).
+  - Verified `tests/firmware-host` (141/141 debug & release) and `Firmware_Templates` (`cargo +esp-1.93 check --frozen`, 0 warnings).
+- **2026-11-28 — MERIDIAN 3 (Frontend Transport, Schemas, Logs & LiDAR — COMPLETE)**:
+  - Hardened `transport.ts` listener lifecycle & error cleanup (`ISS-0019`), `TransportForm.tsx` (`ISS-0031`), `resolveCellColor` (`ISS-0020`), Zod schemas (`ISS-0032`), `logs.ts` & `LogViewer` (`ISS-0006`, `ISS-0033`), `registry.ts` & card edge bugs (`ISS-0001`, `ISS-0002`, `ISS-0033`), and LiDAR canvas offscreen caching + UX/landmarks (`ISS-0003`, `ISS-0005`, `ISS-0007`, `ISS-0034`, `ISS-0037`).
+- **2026-11-28 — MERIDIAN 4 (Frontend Simplification, UX & A11y — COMPLETE)**:
+  - Adopted `useModuleCommand` & `useActivityFlash`, returned Promises from `Led`/`Servo`, added `ModuleCard` `name` prop, fixed `Slider` thumb accessible label, upgraded `ThemeProvider` & `SidebarProvider` cookie persistence, improved contrast & `RouteError`, migrated all 5 Phosphor icons to `lucide-react`, and removed dead UI code (`ISS-0001`, `ISS-0003`, `ISS-0004`, `ISS-0010`–`ISS-0013`, `ISS-0035`, `ISS-0037`).
+- **2026-11-28 — MERIDIAN 5 (Hygiene, Protocol Polish, Docs, Tests & Final Re-Audit — COMPLETE)**:
+  - Deleted/gitignored `.rustc_info.json`, fixed `vite.config.ts` `import.meta.dirname`, removed `tauri-plugin-opener` runtime/capability, synced `hardware-probe` version (`ISS-0036`).
+  - Guarded `Axes::divide`/`RawAxes::scale`, derived `Copy/Eq` on fieldless enums, moved `plain` into tests, tightened `PINORA_BLESS == "1"` (`ISS-0041`).
+  - Updated `README.md`, `BLUETOOTH_TRANSPORT.md`, `disabled_wiring.rs`, and firmware module doc headers (`ISS-0040`).
+  - Cleaned disposable `Firmware_Templates/target/` directory, passed full cross-repo verification matrix (391 unique passing tests, 0 warnings across all 5 Rust crates + UI build), and reconciled all 41 issue records & audit documents.

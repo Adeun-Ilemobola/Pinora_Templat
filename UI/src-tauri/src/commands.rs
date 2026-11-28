@@ -16,11 +16,12 @@ use tauri::{AppHandle, Manager, State};
 
 use serialport::SerialPortType;
 
-use crate::auth_link::AuthLink;
+use crate::auth_link::{AuthLink, AUTH_EVENT};
 #[cfg(windows)]
 use crate::bluetooth_ports::windows_bluetooth_ports;
 use crate::device_keys::DeviceKeys;
-use crate::serial_transport::{AppState, ConnectionType, TransportType};
+use crate::events::emit_serialized;
+use crate::serial_transport::{open_configured_port, AppState, ConnectionType, TransportType};
 use crate::wifi_transport::{WifiListenerStatus, WifiTransport};
 use pinora_protocol::auth::AuthStatus;
 
@@ -96,13 +97,28 @@ fn start_bluetooth_port_blocking(app: AppHandle, name: String) -> Result<(), Str
     {
         return Err(format!("{name} is not a paired Bluetooth COM port"));
     }
-    let state = app.state::<Mutex<AppState>>();
-    let mut state = state.lock().map_err(|error| error.to_string())?;
-    state.name = name;
-    state.rate = 115200; // Windows ignores the baud rate for SPP virtual COM ports.
-    state
-        .connect(Arc::new(app.clone()), TransportType::Bluetooth)
-        .map_err(|error| format!("Bluetooth SPP connection failed: {error:?}"))?;
+    // Shut down any previous COM port outside the state lock before opening the new one
+    // (required when reconnecting to the same port name).
+    let old = {
+        let state = app.state::<Mutex<AppState>>();
+        let mut guard = state.lock().map_err(|error| error.to_string())?;
+        guard.take_active()
+    };
+    drop(old);
+
+    // Windows ignores the baud rate for SPP virtual COM ports.
+    let (port, reader_port) = open_configured_port(&name, 115200, TransportType::Bluetooth)
+        .map_err(|error| format!("Bluetooth SPP connection failed: {error}"))?;
+
+    let (previous, status) = {
+        let state = app.state::<Mutex<AppState>>();
+        let mut guard = state.lock().map_err(|error| error.to_string())?;
+        guard
+            .install_connection(app.clone(), port, reader_port, TransportType::Bluetooth)
+            .map_err(|error| format!("Bluetooth SPP connection failed: {error}"))?
+    };
+    drop(previous);
+    emit_serialized(&app, AUTH_EVENT, &status);
     Ok(())
 }
 
@@ -115,10 +131,13 @@ pub fn send_data(
     wifi: State<'_, Mutex<Option<WifiTransport>>>,
     data: String,
 ) -> Result<(), String> {
-    let state = state.lock().unwrap();
+    let com_link = {
+        let guard = state.lock().map_err(|error| error.to_string())?;
+        guard.current_link()
+    };
 
     // The active COM connection (USB or SPP) takes precedence over the Wi-Fi writer.
-    if let Some(link) = &state.link {
+    if let Some(link) = com_link {
         let mut link = link.lock().map_err(|error| error.to_string())?;
         let line = link.auth.outgoing(&data)?;
         link.write_line(&line).map_err(|e| {
@@ -127,7 +146,6 @@ pub fn send_data(
         })?;
         return Ok(());
     }
-    drop(state);
     let wifi = wifi.lock().map_err(|error| error.to_string())?;
     wifi.as_ref()
         .ok_or_else(|| "No active transport".to_string())?
@@ -160,11 +178,11 @@ fn write_pairing_line(
     state: &State<'_, Mutex<AppState>>,
     build: impl FnOnce(&AuthLink) -> Result<String, String>,
 ) -> Result<(), String> {
-    let state = state.lock().map_err(|error| error.to_string())?;
-    let link = state
-        .link
-        .as_ref()
-        .ok_or_else(|| "Connect to the device over USB serial to pair it".to_string())?;
+    let link = {
+        let guard = state.lock().map_err(|error| error.to_string())?;
+        guard.current_link()
+    }
+    .ok_or_else(|| "Connect to the device over USB serial to pair it".to_string())?;
     let mut link = link.lock().map_err(|error| error.to_string())?;
     let line = build(&link.auth)?;
     link.write_line(&line).map_err(|error| error.to_string())
@@ -207,11 +225,13 @@ pub fn get_auth_status(
     state: State<'_, Mutex<AppState>>,
     wifi: State<'_, Mutex<Option<WifiTransport>>>,
 ) -> Result<AuthStatus, String> {
-    let state = state.lock().map_err(|error| error.to_string())?;
-    if state.link.is_some() {
-        return Ok(state.auth_status());
+    let com_status = {
+        let guard = state.lock().map_err(|error| error.to_string())?;
+        guard.current_link().is_some().then(|| guard.auth_status())
+    };
+    if let Some(status) = com_status {
+        return Ok(status);
     }
-    drop(state);
     let wifi = wifi.lock().map_err(|error| error.to_string())?;
     Ok(wifi
         .as_ref()
@@ -231,12 +251,20 @@ pub fn get_wifi_listener_status(
 }
 
 #[tauri::command]
-pub fn stop_wifi_listener(state: State<'_, Mutex<Option<WifiTransport>>>) -> Result<(), String> {
-    let mut state = state.lock().map_err(|error| error.to_string())?;
-    if let Some(mut wifi) = state.take() {
-        wifi.stop();
-    }
-    Ok(())
+pub async fn stop_wifi_listener(app: AppHandle) -> Result<(), String> {
+    // `WifiTransport::stop` joins the accept thread, so run it off the main thread.
+    blocking(move || {
+        let taken = {
+            let state = app.state::<Mutex<Option<WifiTransport>>>();
+            let mut guard = state.lock().map_err(|error| error.to_string())?;
+            guard.take()
+        };
+        if let Some(mut wifi) = taken {
+            wifi.stop();
+        }
+        Ok::<(), String>(())
+    })
+    .await?
 }
 
 /// Opens a USB serial port. Since audit Phase 3A a failure returns its message (it
@@ -247,41 +275,49 @@ pub async fn start_port(app: AppHandle, name: String, rate: u32) -> Result<Conne
 }
 
 fn start_port_blocking(app: AppHandle, name: String, rate: u32) -> Result<ConnectionType, String> {
-    let state = app.state::<Mutex<AppState>>();
-    let mut state = state.lock().map_err(|error| error.to_string())?;
-    let app_handle = Arc::new(app.clone());
+    log::info!("Starting connection to port: {name} at rate: {rate}");
 
-    state.name = name;
-    state.rate = rate;
+    let old = {
+        let state = app.state::<Mutex<AppState>>();
+        let mut guard = state.lock().map_err(|error| error.to_string())?;
+        guard.take_active()
+    };
+    drop(old);
 
-    log::info!(
-        "Starting connection to port: {} at rate: {}",
-        state.name,
-        state.rate
-    );
+    let (port, reader_port) =
+        open_configured_port(&name, rate, TransportType::Serial).map_err(|error| {
+            log::error!("Failed to connect: {error}");
+            format!("Serial connection failed: {error}")
+        })?;
 
-    if let Err(e) = state.connect(app_handle, TransportType::Serial) {
-        log::error!("Failed to connect: {:?}", e);
-        return Err(format!("Serial connection failed: {e:?}"));
-    }
+    let (previous, status) = {
+        let state = app.state::<Mutex<AppState>>();
+        let mut guard = state.lock().map_err(|error| error.to_string())?;
+        guard
+            .install_connection(app.clone(), port, reader_port, TransportType::Serial)
+            .map_err(|error| {
+                log::error!("Failed to connect: {error}");
+                format!("Serial connection failed: {error}")
+            })?
+    };
+    drop(previous);
+    emit_serialized(&app, AUTH_EVENT, &status);
 
-    log::info!(
-        "Successfully connected to port: {} at rate: {}",
-        state.name,
-        state.rate
-    );
-
+    log::info!("Successfully connected to port: {name} at rate: {rate}");
     Ok(ConnectionType::Connected)
 }
 
 #[tauri::command]
-pub async fn stop_port(app: AppHandle) -> Result<(), ()> {
-    // Joins the reader thread, so it runs off the main thread too.
+pub async fn stop_port(app: AppHandle) -> Result<(), String> {
+    // Joins the reader thread off the main thread without holding `Mutex<AppState>`.
     blocking(move || {
-        if let Ok(mut state) = app.state::<Mutex<AppState>>().lock() {
-            state.shutdown();
-        }
+        let old = {
+            let state = app.state::<Mutex<AppState>>();
+            let mut guard = state.lock().map_err(|error| error.to_string())?;
+            guard.take_active()
+        };
+        drop(old);
+        Ok::<(), String>(())
     })
-    .await
-    .map_err(|_| ())
+    .await?
 }

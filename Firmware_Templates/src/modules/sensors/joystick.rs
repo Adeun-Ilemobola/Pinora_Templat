@@ -60,9 +60,12 @@ where
             ..Default::default()
         };
 
+        let core = ModuleCore::new(ModuleType::JoyStick, "JoyStick", None, sender.clone());
+        let button = ButtonModule::new(mb, "mb".to_string(), Some(core.id.clone()), sender)?;
+
         Ok(Self {
-            core: ModuleCore::new(ModuleType::JoyStick, "JoyStick", None, sender.clone()),
-            button: ButtonModule::new(mb, "mb".to_string(), sender.clone())?,
+            core,
+            button,
             x_channel: AdcChannelDriver::new(adc.clone(), ax, &config)?,
             y_channel: AdcChannelDriver::new(adc, ay, &config)?,
             x_value_raw: 0,
@@ -93,8 +96,10 @@ where
     fn tick_inner(&mut self) -> anyhow::Result<()> {
         let x = self.read_x()?;
         let y = self.read_y()?;
-        let x_changed = (x - self.x_value).abs() >= CHANGE_THRESHOLD;
-        let y_changed = (y - self.y_value).abs() >= CHANGE_THRESHOLD;
+        let x_changed =
+            (x - self.x_value).abs() >= CHANGE_THRESHOLD || (x == 0 && self.x_value != 0);
+        let y_changed =
+            (y - self.y_value).abs() >= CHANGE_THRESHOLD || (y == 0 && self.y_value != 0);
 
         if x_changed || y_changed {
             self.x_value = x;
@@ -109,7 +114,7 @@ where
             );
         }
 
-        if self.button.poll()? {
+        if self.button.poll() {
             log::info!("Joystick button clicked");
         }
 

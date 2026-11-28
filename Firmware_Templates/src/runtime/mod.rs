@@ -54,11 +54,6 @@ pub fn register_all(modules: &mut ModuleRegistry<'_>) -> anyhow::Result<()> {
         }
     }
 
-    // for module in modules.values() {
-    //     module.register()?;
-    //     module.first_emit()?;
-    // }
-
     Ok(())
 }
 
@@ -72,12 +67,12 @@ pub fn run(
     emitter: TransportEmitter,
 ) -> ! {
     let mut tick_errors = tick_errors::TickErrorReporter::new();
-    let mut stats = LoopStats::default();
-    let clock = || now_us() as u64;
-    let mut deadline = clock() + PERIOD_US;
+    // Heap-allocate `LoopStats` (~1.7 KiB of histogram buckets) to preserve main-task stack headroom.
+    let mut stats = Box::<LoopStats>::default();
+    let mut deadline = now_us().saturating_add(PERIOD_US);
 
     loop {
-        let started = clock();
+        let started = now_us();
         stats.iteration_started(started);
 
         for module in modules.values_mut() {
@@ -86,28 +81,38 @@ pub fn run(
                 tick_errors.record(module.as_ref(), error, now_us());
             }
         }
-        for _ in 0..MAX_COMMANDS_PER_PERIOD {
+        let mut commands_handled = 0usize;
+        while commands_handled < MAX_COMMANDS_PER_PERIOD {
             match command_receiver.try_recv() {
-                Ok(command) => handle(modules, &command, &emitter),
+                Ok(command) => {
+                    handle(modules, &command, &emitter);
+                    commands_handled += 1;
+                }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        stats.work_done(clock().saturating_sub(started));
-        if let Some(report) = stats.take_report(clock()) {
+        stats.work_done(now_us().saturating_sub(started));
+        if let Some(report) = stats.take_report(now_us()) {
             log::info!("{report}");
         }
 
-        // Wait for the next period; while blocking, a command wakes the loop early.
+        // Wait for the next period. With `PERIOD_US == TICK_US == 1_000`, `plan_wait`
+        // selects `NextTick` (sleep to next 1 ms tick) or `None` on overrun; if
+        // `PERIOD_US` is increased above `TICK_US`, `Wait::Block` wakes early on
+        // commands while still honoring `MAX_COMMANDS_PER_PERIOD`.
         loop {
-            match plan_wait(wait_us(deadline, clock())) {
+            match plan_wait(wait_us(deadline, now_us())) {
                 Wait::None => break,
                 Wait::NextTick => {
                     rtos_sleep_ms(1);
                     break;
                 }
-                Wait::Block(micros) => {
+                Wait::Block(micros) if commands_handled < MAX_COMMANDS_PER_PERIOD => {
                     match command_receiver.recv_timeout(Duration::from_micros(micros)) {
-                        Ok(command) => handle(modules, &command, &emitter),
+                        Ok(command) => {
+                            handle(modules, &command, &emitter);
+                            commands_handled += 1;
+                        }
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => {
                             // No command source left: just keep the period.
@@ -116,9 +121,13 @@ pub fn run(
                         }
                     }
                 }
+                Wait::Block(_) => {
+                    rtos_sleep_ms(1);
+                    break;
+                }
             }
         }
-        deadline = next_deadline(deadline, clock(), PERIOD_US);
+        deadline = next_deadline(deadline, now_us(), PERIOD_US);
     }
 }
 

@@ -9,10 +9,13 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 type Listener = (event: { payload: unknown }) => void;
 const invoked: { cmd: string; args?: Record<string, unknown> }[] = [];
 const listeners = new Map<string, Listener>();
+let listenCalls = 0;
+let invokeOverride: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: Record<string, unknown>) => {
     invoked.push({ cmd, args });
+    if (invokeOverride) return invokeOverride(cmd, args);
     if (cmd === "get_wifi_listener_status") return { listening: false, connected: false, port: 7878 };
     if (cmd === "start_port") return "Connected";
     return null;
@@ -20,6 +23,7 @@ mock.module("@tauri-apps/api/core", () => ({
 }));
 mock.module("@tauri-apps/api/event", () => ({
   listen: async (name: string, callback: Listener) => {
+    listenCalls += 1;
     listeners.set(name, callback);
     return () => listeners.delete(name);
   },
@@ -45,9 +49,11 @@ const brightness = (id: string, level: number) => ({
 });
 
 beforeEach(async () => {
+  invokeOverride = null;
   await store().Disconnect();
   store().clearLogs();
   invoked.length = 0;
+  listenCalls = 0;
 });
 
 describe("connecting", () => {
@@ -74,6 +80,26 @@ describe("connecting", () => {
     expect(store().TransportMode).toBe("Serial");
     expect(store().PortStat).toBe("Connected");
   });
+
+  test("concurrent InitializeListeners calls register each Tauri event only once", async () => {
+    await Promise.all([store().InitializeListeners(), store().InitializeListeners(), store().RefreshWifiStatus()]);
+    expect(listenCalls).toBe(6);
+    expect(store().UnlistenFnArr.length).toBe(6);
+  });
+
+  test("Serial Connect failure tears down listeners and resets TransportMode", async () => {
+    invokeOverride = async (cmd) => {
+      if (cmd === "start_port") throw new Error("port busy");
+      if (cmd === "get_wifi_listener_status") return { listening: false, connected: false, port: 7878 };
+      return null;
+    };
+    await store().Connect("COM3", 115200);
+    expect(store().PortStat).toBe("Error");
+    expect(store().TransportMode).toBeNull();
+    expect(store().PortError).toContain("port busy");
+    expect(store().UnlistenFnArr.length).toBe(0);
+    expect(listeners.size).toBe(0);
+  });
 });
 
 describe("incoming messages", () => {
@@ -97,11 +123,14 @@ describe("incoming messages", () => {
     expect(store().ModuleRegistry["id-1"]).toBe(first);
   });
 
-  test("duplicate lookup names are recorded", async () => {
+  test("duplicate lookup names are recorded while empty names are ignored", async () => {
     await store().ConnectBluetooth("COM7");
     emit("espState", line(registration("id-1", "led1")));
     emit("espState", line(registration("id-2", "led1")));
+    emit("espState", line(registration("id-3", "")));
+    emit("espState", line(registration("id-4", "")));
     expect(store().DuplicateLookUpIds).toEqual(["led1"]);
+    expect(store().LookUpId[""]).toBeUndefined();
   });
 
   test("messages that fail the schema are dropped", async () => {
@@ -194,6 +223,20 @@ describe("authentication and loss", () => {
     expect(store().ModuleRegistry).toEqual({});
     expect(store().PortStat).toBe("Disconnected");
   });
+
+  test("disconnecting still stops Wi-Fi if stop_port rejects", async () => {
+    await store().ConnectBluetooth("COM7");
+    invoked.length = 0;
+    invokeOverride = async (cmd) => {
+      if (cmd === "stop_port") throw new Error("already closed");
+      return null;
+    };
+    await store().Disconnect();
+    expect(invoked.map((i) => i.cmd)).toEqual(["stop_port", "stop_wifi_listener"]);
+    expect(store().PortStat).toBe("Error");
+    expect(store().PortError).toContain("already closed");
+    expect(store().UnlistenFnArr.length).toBe(0);
+  });
 });
 
 describe("every module family reaches its store", () => {
@@ -269,5 +312,25 @@ describe("every module family reaches its store", () => {
     event("t", "Rfid", { GetMode: { mode: "Write" } });
     await flush();
     expect(state("t").GetMode).toBeNull();
+  });
+
+  test("LED and Servo commands return promises that reject on send failure", async () => {
+    await store().Connect("COM3", 115200);
+    register("led-1", "Led", "led1");
+    register("srv-1", "Servo", "servo1");
+    invokeOverride = async (cmd) => {
+      if (cmd === "send_data") throw new Error("link closed");
+      return null;
+    };
+    const led = store().ModuleRegistry["led-1"].getState() as unknown as {
+      toggle: () => Promise<unknown>;
+      setBrightness: (v: number) => Promise<unknown>;
+    };
+    const servo = store().ModuleRegistry["srv-1"].getState() as unknown as {
+      setAngle: (v: number) => Promise<unknown>;
+    };
+    await expect(led.toggle()).rejects.toThrow("link closed");
+    await expect(led.setBrightness(50)).rejects.toThrow("link closed");
+    await expect(servo.setAngle(10)).rejects.toThrow("link closed");
   });
 });

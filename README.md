@@ -40,10 +40,9 @@ Pinora is a modular embedded-control development project. It contains real actua
 
 This milestone label describes the current tree, rather than a historical changelog:
 
-- React dashboard with Serial, Wi-Fi, and paired Bluetooth SPP connection controls, a startup ESP32 information snapshot, virtualized protocol logs, LED controls, and a Button event view.
-- The current firmware selects Bluetooth SPP at startup and starts three PWM LEDs. Servo startup wiring is commented out. Windows pairing and outgoing virtual COM discovery have been observed; the maintainer reports the Bluetooth implementation works.
-- Rust protocol types cover additional sensor/actuator families, with uneven desktop coverage.
-- Compiled but inactive LiDAR composition and an unmounted frontend LiDAR page remain experimental.
+- React dashboard with Serial, Wi-Fi, and paired Bluetooth SPP connection controls, protocol v2 device pairing & security status, a startup ESP32 information snapshot, virtualized bounded (5,000-entry) protocol logs, a dedicated LiDAR workspace (`/lidar`), and dedicated module controls for all 9 desktop module families (LED, Servo, Button, IMU, Rangefinder, Remote Receiver, RFID, Stepper, and LiDAR).
+- The current firmware selects Bluetooth SPP at startup and wires three PWM LEDs plus the LiDAR composite (PCA9685 pan/tilt servos + VL53L1X rangefinder) in `Firmware_Templates/src/board/mod.rs`. Windows pairing and outgoing virtual COM discovery have been observed; the maintainer reports the Bluetooth implementation works.
+- Rust protocol types and handwritten Zod schemas cover all 9 active/compiled module families and are cross-checked by the shared golden wire fixture (`UI/tests/protocol-fixtures.test.ts`).
 - First-party product/package versions share `0.8.0-alpha`. Dependency, compiler, SDK, and schema versions retain their own meanings.
 
 ## Architecture overview
@@ -75,7 +74,7 @@ flowchart LR
 | Tauri backend | USB/SPP COM port lifecycle, TCP listener, writes, Wi-Fi authentication and wire validation | COM and Wi-Fi lines are validated as Rust `ProtocolMessage`s (COM since audit Phase 1C; other COM lines go to `espConsole`); depends on `pinora-protocol` but does not own module state |
 | Firmware | Hardware state, module UUIDs, top-level registry and scheduling | Typed commands in; typed protocol messages out |
 | Rust protocol | Serde wire definitions shared with firmware | No ESP-IDF or UI-framework dependencies |
-| TypeScript protocol | Manually maintained Zod schemas and inferred types | Handwritten, but covers every Rust family and is tested against the Rust golden fixture (`UI/tests/protocol-fixtures.test.ts`); validates received messages and outgoing commands. Protocol version 1 (`SystemInfo.protocol_version`) |
+| TypeScript protocol | Manually maintained Zod schemas and inferred types | Handwritten, covering every Rust family and tested against the Rust golden fixture (`UI/tests/protocol-fixtures.test.ts`); validates received messages and outgoing commands. Protocol version 2 (`SystemInfo.protocol_version`) |
 
 There is no root Cargo workspace. Firmware, protocol, and `UI/src-tauri` are separate Cargo packages; `UI` is the frontend package. Firmware and desktop Rust both have local path dependencies on protocol. A CI workflow (`.github/workflows/ci.yml`) runs the host-side suites; no first-party CLI implementation or complete scaffold generator exists in this tree.
 
@@ -103,9 +102,9 @@ All may change substantially before a stable release. See the [evidence-based re
 | [pinora.toml](pinora.toml) | Product/template metadata and directory names; not a runtime hardware loader |
 | [justfile](justfile) | Convenience development, build, check, flash and clean recipes |
 | [.espConfig/esp_config.json](.espConfig/esp_config.json) | Legacy template metadata with relative paths and stale commands; not a current setup guide |
-| [Firmware_Templates/pre-script.rhai](Firmware_Templates/pre-script.rhai) | Template-variable script; no complete generator invocation is wired here |
 | [docs/architecture-audit.md](docs/architecture-audit.md) | Architecture debt, version inventory and validation notes |
-| [docs/audits](docs/audits/README.md) | Current audit and modernization record: issue register (`PIN-TPL-NNN`), frozen compatibility contracts, phase plans and results |
+| [docs/audits](docs/audits/README.md) | Historical audit and modernization record (`PIN-TPL-NNN`) |
+| [audit/README.md](audit/README.md) | Operation MERIDIAN codebase audit, issue register (`ISS-0001`–`ISS-0041`), and verification evidence |
 
 `node_modules`, `dist`, `target`, and `.embuild` are generated dependencies/output, not architecture components. Firmware and Tauri Cargo lockfiles and the Bun lockfile are tracked; the standalone protocol lockfile is ignored.
 
@@ -119,13 +118,13 @@ All may change substantially before a stable release. See the [evidence-based re
 
 ## Frontend architecture
 
-[UI/src/App.tsx](UI/src/App.tsx) uses React Router hash routes for `/` and `/lidar`, with [AppLayout](UI/src/components/AppLayout.tsx) providing a sidebar and theme controls. Vite serves port 1420; `@` resolves to `UI/src`. React 19, TypeScript, Zustand 5, Zod 4, Tailwind 4, and reusable Base UI/shadcn-style components are declared in [package.json](UI/package.json).
+[UI/src/App.tsx](UI/src/App.tsx) uses React Router hash routes for `/`, `/lidar`, and `/logs`, with [AppLayout](UI/src/components/AppLayout.tsx) providing a persistent sidebar and theme controls. Vite serves port 1420; `@` resolves to `UI/src`. React 19, TypeScript, Zustand 5, Zod 4, Tailwind 4, and reusable Base UI/shadcn-style components are declared in [package.json](UI/package.json).
 
-[useModuleFront](UI/src/lib/Modulefront.ts) owns connection status and mode, listener cleanup functions, a UUID-to-store registry, a lookup-name-to-UUID map, protocol logs, and the latest system snapshot. Registration creates vanilla Zustand stores for LED and Button; other kinds are ignored. Duplicate IDs replace stores and duplicate lookup names overwrite the lookup entry. Parent IDs become a `hasParent` flag, not a routable UI hierarchy.
+[useModuleFront](UI/src/lib/Modulefront.ts) composes four Zustand slices (`transport`, `registry`, `logs`, `auth`): connection status and mode, listener cleanup functions, a UUID-to-store registry, a lookup-name-to-UUID map (recording non-empty duplicate lookup names), bounded batched protocol logs (`LOG_CAPACITY = 5_000`), device authentication state, and the latest system snapshot. Registration creates vanilla Zustand stores for all 9 module families (`Led`, `Button`, `Imu`, `Lidar`, `Rangefinder`, `RemoteReceiver`, `Rfid`, `Servo`, `StepperMotor`); re-registrations preserve existing stores and parent IDs become a `hasParent` flag so child modules stay under their parent's control.
 
-[Module implementations](UI/src/lib/Modules) live in one directory per family, split into `schema.ts`, `store.ts` and `view.tsx`, re-exported by `index.ts`. Firmware events drive reported LED values; sliders may hold local drafts. Button stores count `Ckick` events. Dashboard discovers LED and Button stores while connected. [LogViewer](UI/src/components/LogViewer.tsx) virtualizes rendering, while the underlying log array remains unbounded. SysLog messages can be displayed there even when module-store dispatch rejects their source.
+[Module implementations](UI/src/lib/Modules) live in one directory per family, split into `schema.ts`, `store.ts` and `view.tsx`, re-exported by `index.ts`. Writable module views share `useModuleCommand` for connection/authentication gating, in-flight locking, and inline error reporting; event-driven sensor cards share `useActivityFlash`. [LogViewer](UI/src/components/LogViewer.tsx) virtualizes the bounded 5,000-entry history with cached summaries/search and JSON export.
 
-The LiDAR page is a coordinate/pivot playground, not a live scan renderer: LiDAR registrations do not create stores yet. Browser-only Vite preview does not provide native serial IPC; console warnings and errors are also forwarded to the Tauri logging plugin.
+The LiDAR page (`/lidar`) connects directly to the registered `Lidar` store and its child servo/rangefinder stores, rendering live chunked `PointMap` scans on an offscreen-cached canvas with ROI selection, step sizing, manual target positioning, and servo nudging. Browser-only Vite preview does not provide native serial IPC; console warnings and errors are also forwarded to the Tauri logging plugin.
 
 ## Firmware architecture
 
@@ -136,10 +135,10 @@ Current startup wiring:
 | Instance | Hardware/configuration |
 |---|---|
 | `led1`, `led2`, `led3` | GPIO 12, 14, 27; LEDC channels 0, 1, 2; shared 5 kHz / 13-bit timer |
-| `servo` | Constructor and insertion are commented out; no active servo registration or command route |
+| `lidar` (pan/tilt servos + VL53L1X) | PCA9685 PWM channels C0/C1 + VL53L1X rangefinder on shared I2C0 |
 | Shared I2C | I2C0, SDA GPIO21, SCL GPIO22, 100 kHz |
 
-[HardwareContext](Firmware_Templates/src/core/hardware/context.rs) currently creates the LED timer and retains the I2C bus. The PCA9685 initialization call is commented out, as is servo startup. Since audit Phase 1D, servo, stepper and LiDAR construction moves nothing; their sweeps are explicit `run_self_test()` calls, stepper targets are bounded, and LiDAR scans always terminate.
+[HardwareContext](Firmware_Templates/src/core/hardware/context.rs) creates the LED timer, retains the shared I2C bus, and initializes the PCA9685 PWM driver used by the LiDAR servos. Since audit Phase 1D, servo, stepper and LiDAR construction moves nothing; their sweeps are explicit `run_self_test()` calls, stepper targets are bounded, and LiDAR scans always terminate.
 
 The main thread owns the insertion-ordered module registry and peripheral lifetimes. I2C/PWM sharing uses `Rc<RefCell<...>>` and `RcDevice` on that thread. The loop runs at a fixed 1 ms period (`CONFIG_FREERTOS_HZ=1000`): it ticks all modules in construction order, handles pending commands, then blocks until the next period; measured on hardware, the mean period is 1.000 ms with p99 ≤ 1.2 ms ([runtime/schedule.rs](Firmware_Templates/src/runtime/schedule.rs)). Tick errors are reported as rate-limited `SysLog`s, and a failing command is reported as a `SysLog` without stopping the loop ([runtime/dispatch.rs](Firmware_Templates/src/runtime/dispatch.rs)). Out-of-range LED brightness is clamped to 100 with a warning.
 
@@ -172,21 +171,21 @@ Current LED examples (each transported as one JSON line):
 
 `lool_up_id`, `manuel_id`, `RangPoint`, `distant`, and `Idol` are existing spellings, not documentation typos to silently normalize. Runtime UUIDs are regenerated at boot; lookup names are caller-provided labels. No wire-version negotiation or compatibility handshake is implemented. Alpha protocol compatibility is not guaranteed. Aligning the protocol crate's package version does not add a schema version or change message layouts.
 
-The desktop duplicates protocol definitions manually in [UI/src/lib/protocol](UI/src/lib/protocol) and module files. Receive handling uses `JSON.parse` and casts rather than Zod `.parse`. Aggregate TS schemas cover active LED/Button plus SysLog, but omit other Rust families. Older Servo/LiDAR module files remain outside current registration routing; LiDAR start/stop/test are modeled as empty objects, matching the Rust empty struct variants. Tauri validates inbound messages with Rust protocol types on every transport (COM since audit Phase 1C). This is documented debt, not a stable extension contract.
+The desktop maintains matching Zod schemas in [UI/src/lib/protocol](UI/src/lib/protocol) and per-module `schema.ts` files. Incoming `espState` lines are parsed and validated with `ProtocolMessageSchema.safeParse`, outgoing commands are validated with `IncomingCommandSchema.parse`, and every Rust wire variant is cross-checked against `protocol/tests/golden/wire_format.txt` in `UI/tests/protocol-fixtures.test.ts`. Tauri validates inbound messages with Rust protocol types on every transport.
 
 ## Module system
 
-[ModuleCore and Module](Firmware_Templates/src/core/module.rs) provide UUID identity, module kind, manual lookup name, optional parent identity, registration, event/log emission, `tick`, and `handle_command`. The main registry routes only top-level IDs. LiDAR owns two servo children and a rangefinder and registers them, but registration does not insert those children into the main dispatch map. LiDAR-specific commands can address its motors through the parent handler.
+[ModuleCore and Module](Firmware_Templates/src/core/module.rs) provide UUID identity, module kind, manual lookup name, optional parent identity, registration, event/log emission, `tick`, and `handle_command`. The main registry dispatches top-level module IDs and routes child UUIDs through `Module::child_mut` (used by LiDAR's child servos and rangefinder).
 
 | Family | Firmware status | Current desktop coverage |
 |---|---|---|
 | LED | Implemented and instantiated ×3 | Registration, brightness events, set/toggle controls |
-| Servo | Compiled implementation; current main startup is commented out | Older store/view code exists but is not registered or shown by the dashboard |
-| LiDAR | Compiled experimental composite, not instantiated; scan/chunk logic exists | Fake module/playground; command actions and event-state update unfinished |
-| VL53L1X rangefinder | Compiled ranging/configuration implementation, not instantiated | No registration store/view |
-| Button | Compiled implementation, not instantiated by current main | Registration, `Ckick` event count and view are wired if a device registers one |
-| Stepper, RFID, IMU, remote receiver | Compiled implementations, not instantiated by current main | No current store/view registration route |
-| Joystick | Compiled source, not instantiated by current main | No current integration |
+| LiDAR | Implemented and instantiated in `board/mod.rs` | Dedicated `/lidar` page with live chunked `PointMap` canvas, ROI, step, target, and servo controls |
+| Servo | Implemented; instantiated as LiDAR pan/tilt children | Registration, angle/pivot store, and Dashboard card for standalone servos |
+| VL53L1X rangefinder | Implemented; instantiated as LiDAR child | Registration, ranging/budget/mode controls, and Dashboard card for standalone sensors |
+| Button | Compiled implementation, inactive in `board/mod.rs` | Registration, `Ckick` event count, and Dashboard card |
+| Stepper, RFID, IMU, remote receiver | Compiled implementations, inactive in `board/mod.rs` | Registration, stores, and Dashboard cards wired for every family |
+| Joystick | Compiled source, inactive in `board/mod.rs` | No dedicated desktop card |
 | LED cluster | Classification enum only | No current integration |
 
 These labels describe source integration, not hardware qualification. Extending a module involves Rust payloads, firmware behavior and startup wiring, registration/routing, TS types, store actions and views. There is no automatic plugin discovery or code generation tying these steps together.
@@ -200,7 +199,7 @@ These labels describe source integration, not hardware qualification. Extending 
 | Serial/UART | Source-selectable firmware path; newline-delimited JSON can mix with console output. |
 | Tauri IPC | USB/SPP COM port and Wi-Fi listener commands, `send_data`, `espState`, `espConsole` (non-protocol COM lines, since audit Phase 1C), `wifiConnection`, and `bluetoothConnection` events. |
 
-Tauri validates inbound Rust protocol messages on every transport (USB/SPP COM since audit Phase 1C, with other lines sent as `espConsole`) and Wi-Fi commands before sending. Frontend stores directly invoke Tauri. Bluetooth firmware bounds commands to 8 KiB and chunks writes while waiting for SPP write completion and congestion clearance. The desktop COM reader has no line cap. There is no delivery acknowledgement/retry protocol.
+Tauri validates inbound Rust protocol messages on every transport (USB/SPP COM and Wi-Fi, with non-protocol COM lines sent as `espConsole`) and enforces the 8 KiB wire line limit on outgoing commands. Both the firmware transports and the desktop COM reader cap incoming line length at 8 KiB (`MAX_LINE_BYTES`). Bluetooth firmware bounds commands to 8 KiB and chunks writes while waiting for SPP write completion and congestion clearance. There is no delivery acknowledgement/retry protocol.
 
 On Windows, `serialport` can classify outgoing Bluetooth COM ports as `Unknown`. Tauri intersects available serial ports with Windows Bluetooth device metadata and excludes the incoming listener. Port numbers are assigned by Windows and must be discovered on each machine; USB programming and outgoing SPP ports are different devices.
 
@@ -210,7 +209,7 @@ On Windows, `serialport` can classify outgoing Bluetooth COM ports as `Unknown`.
 - **ESP-IDF 5.5.3**, target `xtensa-esp32-espidf`, MCU `esp32`. Cargo builds `std` and `panic_abort` through `build-std`; `ldproxy` is the linker wrapper.
 - ESP Rust 1.97.0.0 / LLVM 21.1.3 failed a prior controlled trial in Xtensa aggregate ConstantPool lowering, matching [esp-rs/rust #277](https://github.com/esp-rs/rust/issues/277). A fresh frozen 2026-10-08 trial found ESP Rust 1.98.1.0 build-compatible in debug and release with the same current firmware inputs; it is not the project default and has not been hardware-tested. ESP 1.93 remains selected until a separately authorized adoption decision.
 - Desktop: host Rust/Cargo, platform Tauri build prerequisites, Bun, and the versions declared in the frontend manifest (React 19.2.7, TypeScript ~6.0.3, Vite ^8.0.16, Tauri 2). No repository Bun/Node engine pin was found; these are not claimed as minimum versions.
-- Protocol uses edition 2024; firmware's `rust-version = "1.82"` is not a sufficient minimum for the whole project.
+- Protocol uses edition 2024; firmware declares `rust-version = "1.88"`.
 
 The firmware manifest's ESP Git patches do not pin `rev`; the tracked lockfile fixes the current commits. Preserve it and use locked/frozen builds. Frozen also requires the relevant registry, Git, SDK, and build-std caches to be available.
 
@@ -254,7 +253,7 @@ The [justfile](justfile) offers matching `build-*` and `check-*` recipes. Its `f
 
 ## Running / development
 
-From `UI`, `bun run tauri dev` launches the native desktop plus Vite. `bun run dev` alone starts frontend development without native transport services. See the [Bluetooth guide](Firmware_Templates/BLUETOOTH_TRANSPORT.md) for pairing and outgoing virtual COM identification. Before any Rust build, copy [wifi_config.example.rs](protocol/src/wifi_config.example.rs) to ignored `protocol/src/wifi_config.rs` because the shared protocol declares that module unconditionally. Set local values for Wi-Fi use, select Wi-Fi in firmware source, and rebuild both sides. Serial connection toggles control lines and may reset the board. There is no working rediscovery request (`SSI` is an empty firmware branch).
+From `UI`, `bun run tauri dev` launches the native desktop plus Vite. `bun run dev` alone starts frontend development without native transport services. See the [Bluetooth guide](Firmware_Templates/BLUETOOTH_TRANSPORT.md) for pairing and outgoing virtual COM identification. A fresh checkout builds without creating `protocol/src/wifi_config.rs` (it falls back to [wifi_config.example.rs](protocol/src/wifi_config.example.rs)); to use Wi-Fi, copy that file to ignored `protocol/src/wifi_config.rs`, set local values, select `TransportType::Wifi` in firmware source, and rebuild both sides. Serial connection toggles control lines and may reset the board. After connecting on any transport, the desktop sends `{"id":"SSI","command":{"System":{"Rediscover":{}}}}` so the firmware replays its snapshot, registrations, and module state.
 
 **Hardware-required operation:** from `Firmware_Templates`, `cargo +esp-1.93 run --frozen --release` uses the configured `espflash flash --monitor` runner and writes firmware to hardware. Review current wiring and network settings before running it. Stop any other serial monitor before connecting the desktop. Compiler builds do not flash hardware.
 
@@ -267,7 +266,7 @@ From `UI`, `bun run tauri dev` launches the native desktop plus Vite. `bun run d
 | [sdkconfig.defaults](Firmware_Templates/sdkconfig.defaults) | Main stack 8192; event/idle/pthread stacks 4096; Classic SPP/Bluedroid enabled |
 | [build.rs](Firmware_Templates/build.rs) | Propagates embuild ESP-IDF environment |
 | [Tauri config](UI/src-tauri/tauri.conf.json) | Dev/build hooks, window, assets and bundle metadata; template product name/identifier remain |
-| [Tauri capabilities](UI/src-tauri/capabilities/default.json) | Main-window core/opener/log permissions |
+| [Tauri capabilities](UI/src-tauri/capabilities/default.json) | Main-window core and log permissions |
 | [Vite config](UI/vite.config.ts) / [TS config](UI/tsconfig.json) | React/Tailwind plugins, port, aliases, strict type/unused checks |
 | [pinora.toml](pinora.toml) | Release metadata; `schema_version = 1` is separately meaningful |
 | [wifi_config.example.rs](protocol/src/wifi_config.example.rs) | Placeholder values, used automatically when the ignored local `wifi_config.rs` is absent; a local password and token compile into firmware and desktop |

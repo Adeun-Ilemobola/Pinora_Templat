@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { IncomingCommand } from "../../IncomingCommand";
-import { PivotPoint, StepperStateType, StepperMotorCommandSchema, StepperMotorEvent } from "./schema";
+import { PivotPoint, StepperStateType, StepperMotorEvent } from "./schema";
 
 type StepperInstance = {
   hasParent: boolean;
@@ -36,57 +36,37 @@ export function createStepper(hasParent: boolean, id: string, look_up_id: string
     setPivotMin: (pivot_min: number) =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({
-            SetPivotMin: { pivot_min },
-          }),
-        },
+        command: { StepperMotor: { SetPivotMin: { pivot_min } } },
       }),
     setPivotMax: (pivot_max: number) =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({
-            SetPivotMax: { pivot_max },
-          }),
-        },
+        command: { StepperMotor: { SetPivotMax: { pivot_max } } },
       }),
     moveToOrigin: () =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({ MoveToOrigin: {} }),
-        },
+        command: { StepperMotor: { MoveToOrigin: {} } },
       }),
     moveToAngle: (angle: number) =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({
-            MoveToAngle: { angle },
-          }),
-        },
+        command: { StepperMotor: { MoveToAngle: { angle } } },
       }),
     moveToPivotMin: () =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({ MoveToPivotMin: {} }),
-        },
+        command: { StepperMotor: { MoveToPivotMin: {} } },
       }),
     moveToPivotMax: () =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({ MoveToPivotMax: {} }),
-        },
+        command: { StepperMotor: { MoveToPivotMax: {} } },
       }),
     setMode: (mode: StepperStateType) =>
       IncomingCommand({
         id,
-        command: {
-          StepperMotor: StepperMotorCommandSchema.parse({ SetMode: { mode } }),
-        },
+        command: { StepperMotor: { SetMode: { mode } } },
       }),
     handleEvent: (event) => {
       if ("GetAngle" in event)

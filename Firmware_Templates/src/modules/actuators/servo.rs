@@ -4,7 +4,7 @@
 //! Safety (PIN-TPL-004, Phase 1D): construction writes no PWM, so the servo stays
 //! unpowered until its first command. The old construction-time sweep is the explicit
 //! [`ServoModule::run_self_test`]. PWM write errors are returned, not panicked on.
-//! Not instantiated in the current image.
+//! Instantiated as children of the active LiDAR composite in `board/mod.rs`.
 
 use crate::core::hardware::SharedPwm;
 use crate::core::module::{Module, ModuleCore, ModuleError};
@@ -109,6 +109,10 @@ impl<'d> ServoModule<'d> {
 
     pub fn pivot_angle(&self) -> i32 {
         self.position.pivot()
+    }
+
+    pub fn commanded(&self) -> bool {
+        self.position.commanded()
     }
 
     pub fn angle(&self) -> i32 {

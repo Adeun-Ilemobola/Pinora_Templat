@@ -10,12 +10,12 @@
 //!   move hardware. Verify on a supervised bench before enabling (1D result D-V5).
 //! * **Pin conflicts with the active LEDs** (GPIO 12/14/27): the joystick button uses
 //!   GPIO12, and the RFID RGB LED uses GPIO 12/14/27 (PIN-TPL-018).
-//! * **Bluetooth has no application-level authorization** (PIN-TPL-003). Pairing is
-//!   limited to 120 s after boot (Phase 1C), but any device paired in that window
-//!   could drive these actuators until Phase 2B adds authentication.
-//! * The servo and LiDAR blocks need `HardwareContext::servo_pwm`, which is currently
-//!   commented out in `core/hardware/context.rs`. The RFID block needs an SPI driver
-//!   that is not created anywhere.
+//! * **Bluetooth and Wi-Fi authentication** (PIN-TPL-003, protocol v2): pairing over
+//!   USB serial provisions a per-device HMAC key so radio links require mutual
+//!   authentication and signed commands. Until a board is paired, Bluetooth pairing is
+//!   limited to 120 s after boot and an unprovisioned device accepts plain commands.
+//! * The active `board/mod.rs` already initializes `HardwareContext::servo_pwm` for the
+//!   LiDAR composite. The RFID block needs an SPI driver that is not created anywhere.
 //!
 //! The snippets were written inside `main()` and refer to its locals (`p`, `shared`,
 //! `shared_i2c`, `modules`, `sync_sender`).

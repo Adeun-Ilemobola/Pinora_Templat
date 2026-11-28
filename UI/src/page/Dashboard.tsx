@@ -86,9 +86,12 @@ export default function Dashboard() {
         ) : (
           <Card className="border-dashed">
             <CardContent>
-              <WorkspaceEmptyState icon={connected ? CircuitBoard : Cable}
+              <WorkspaceEmptyState
+                as="h3"
+                icon={connected ? CircuitBoard : Cable}
                 title={connected ? "Discovering your modules" : "Your workspace starts here"}
-                description={connected ? "Waiting for module registration from your device." : "Connect a device above. Its registered modules and controls will appear here."} />
+                description={connected ? "Waiting for module registration from your device." : "Connect a device above. Its registered modules and controls will appear here."}
+              />
             </CardContent>
           </Card>
         )}

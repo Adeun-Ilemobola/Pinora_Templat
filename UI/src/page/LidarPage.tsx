@@ -15,12 +15,12 @@ export default function LidarPage() {
   });
   if (!lookUpId) {
     return (
-      <main className="space-y-7">
+      <div className="space-y-7">
         <WorkspaceHeading eyebrow="Spatial workspace" title="LiDAR" description="Scan coverage, inspect range samples, and configure the region of interest." />
         <Card><CardContent>
           <WorkspaceEmptyState icon={Radar} title="Ready for a new perspective" description="No LiDAR has registered. Enable it in the firmware and connect the device to open your scan workspace." />
         </CardContent></Card>
-      </main>
+      </div>
     );
   }
   return (

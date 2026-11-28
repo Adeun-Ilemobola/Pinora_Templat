@@ -24,10 +24,10 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use crate::core::transport::auth_gate::{process_line, Action};
+use crate::core::transport::auth_gate::{peer_log, process_line, Action};
 use crate::core::transport::device_key::{random_bytes, KeyStore};
 use crate::core::transport::discovery_cache::remember;
 use crate::core::transport::drop_stats::{DropCounters, Stage};
@@ -41,7 +41,7 @@ use pinora_protocol::{
     auth::DeviceSession,
     framing::{encode_line, Frame, LineFramer, MAX_LINE_BYTES},
     wifi_config::{DESKTOP_IP, DESKTOP_PORT, DEV_TOKEN, WIFI_PASSWORD, WIFI_SSID},
-    IncomingCommand, ProtocolMessage,
+    IncomingCommand, LogPriority, ProtocolMessage,
 };
 
 /// How often the link thread checks the association.
@@ -175,12 +175,25 @@ fn authenticate(stream: &mut TcpStream) -> io::Result<()> {
     stream.write_all(DEV_TOKEN.as_bytes())?;
     stream.write_all(b"\n")?;
 
-    // The reply is `PINORA-AUTH OK` or `PINORA-AUTH REJECT`; anything longer is refused
-    // at once, so a slow or hostile listener cannot hold the device for long.
+    // The reply is `PINORA-AUTH OK` or `PINORA-AUTH REJECT`; enforce an overall 3 s
+    // deadline across reads so a trickling listener cannot hold the device.
+    let deadline = Instant::now() + Duration::from_secs(3);
     let mut framer = LineFramer::new(b"PINORA-AUTH REJECT".len());
     let mut byte = [0u8; 1];
     loop {
-        stream.read_exact(&mut byte)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "desktop authentication timed out",
+            ));
+        }
+        stream.set_read_timeout(Some(remaining))?;
+        match stream.read_exact(&mut byte) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
         if let Some(frame) = framer.push(&byte).into_iter().next() {
             return match frame {
                 Frame::Line(line) if line == b"PINORA-AUTH OK" => Ok(()),
@@ -264,8 +277,8 @@ fn serve_connection(
     let reader_closed = closed.clone();
     let reader_incoming = incoming.clone();
     let reader_keys = keys.clone();
-    // Session replies (handshake, rejections) for this connection only.
-    let (replies, reply_rx) = mpsc::channel::<ProtocolMessage>();
+    // Session replies (handshake, rejections) for this connection only (bounded).
+    let (replies, reply_rx) = mpsc::sync_channel::<ProtocolMessage>(32);
     let reader = match thread::Builder::new()
         .name("wifi-reader".into())
         .stack_size(8192)
@@ -327,7 +340,7 @@ fn read_commands(
     incoming: mpsc::SyncSender<IncomingCommand>,
     closed: Arc<AtomicBool>,
     keys: &KeyStore,
-    replies: &mpsc::Sender<ProtocolMessage>,
+    replies: &mpsc::SyncSender<ProtocolMessage>,
 ) {
     let mut session = DeviceSession::new(keys.device_id());
     let _ = stream.set_read_timeout(Some(READ_POLL));
@@ -347,12 +360,28 @@ fn read_commands(
                                     for action in actions {
                                         match action {
                                             Action::Deliver(command) => {
-                                                if incoming.send(command).is_err() {
-                                                    break 'connection;
+                                                // Non-blocking send avoids AB-BA deadlock with
+                                                // `serve_connection::reader.join()` and `emit_reliable`.
+                                                match incoming.try_send(command) {
+                                                    Ok(()) => {}
+                                                    Err(mpsc::TrySendError::Full(_)) => {
+                                                        log::warn!("Wi-Fi command queue full; dropping command");
+                                                        let _ = replies.try_send(peer_log(
+                                                            "Command queue full; command dropped",
+                                                            LogPriority::High,
+                                                        ));
+                                                    }
+                                                    Err(mpsc::TrySendError::Disconnected(_)) => {
+                                                        break 'connection;
+                                                    }
                                                 }
                                             }
                                             Action::Send(message) => {
-                                                let _ = replies.send(message);
+                                                if replies.try_send(message).is_err() {
+                                                    log::warn!(
+                                                        "Wi-Fi reply queue full; dropping reply"
+                                                    );
+                                                }
                                             }
                                         }
                                     }

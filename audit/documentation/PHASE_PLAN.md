@@ -1,141 +1,91 @@
-# UI beautification delivery plan
+# Operation MERIDIAN — Phased Remediation Roadmap
 
-Programme: **UI**. These phase numbers are independent of the historical firmware/engineering phases under `docs/audits`. UI Phase 0 is complete. UI Phases 1–5 are proposed and have not started.
+- **Operation**: `MERIDIAN-2026-11-28`
+- **Execution Policy**: `AUTONOMOUS` (standing user authorization to audit, implement, and verify all in-scope phases `MERIDIAN 0`–`MERIDIAN 5` without routine phase-boundary stops; technical acceptance gates and high-risk boundaries remain mandatory).
 
-The user's request authorizes audit and phase preparation. Start product implementation only after a follow-up instruction names the intended phase. This boundary follows the user's requested scope; it is not an approval demand inferred from the attached reference. No deployment, hardware writes, key changes, dependency installation, commits or releases are part of this plan unless separately requested.
+## Phase Overview
 
-## Sequence
-
-| UI phase | Outcome | Findings | Dependencies |
+| Phase | Title | Issues Assigned | Key Gate |
 |---|---|---|---|
-| 0 | Evidence-backed audit, inventory, visual direction and roadmap | All identified | Complete |
-| 1 | Readable visual foundations and named controls | ISS-0001, 0007, 0009, 0010, 0012 | Phase 0 |
-| 2 | Useful shell/dashboard hierarchy and readable module identity | ISS-0002, 0011, 0013 | Phase 1 |
-| 3 | Consistent module action eligibility and feedback | ISS-0003, 0004 | Phases 1–2 |
-| 4 | Complete LiDAR states and stable log inspection | ISS-0005, 0006 | Phases 1–3 |
-| 5 | Cross-app visual/native/accessibility completion evidence | ISS-0008 plus verification of all | Phases 1–4 |
+| **MERIDIAN 0** (`Phase 0`) | Full-Codebase Audit, Baselines & Roadmap | All identified (`ISS-0001`–`ISS-0041`; `ISS-0009` verified) | Complete documentation & baseline suite |
+| **MERIDIAN 1** (`Phase 1`) | Firmware Build Restoration, Protocol Optimization & Tauri Backend Reliability | `ISS-0014`, `ISS-0016`, `ISS-0017`, `ISS-0018`, `ISS-0025`, `ISS-0026`, `ISS-0027`, `ISS-0038` | `cargo +esp-1.93 check`, `protocol` tests/clippy, `UI/src-tauri` tests/clippy, `hardware-probe` check |
+| **MERIDIAN 2** (`Phase 2`: 2A, 2B, 2C) | ESP32 Firmware Concurrency, Runtime Efficiency & Module Hardening | `ISS-0015`, `ISS-0021`, `ISS-0022`, `ISS-0023`, `ISS-0024`, `ISS-0028`, `ISS-0029`, `ISS-0030`, `ISS-0039` | `tests/firmware-host` (debug + release + clippy), `cargo +esp-1.93 check`, `cargo fmt --check` |
+| **MERIDIAN 3** (`Phase 3`) | Frontend Transport Concurrency, Schema Parity, Control Correctness & LiDAR Performance | `ISS-0019`, `ISS-0020`, `ISS-0031`, `ISS-0032`, `ISS-0033`, `ISS-0034` | `bun test` (with new regressions), `tsc`, `vite build` |
+| **MERIDIAN 4** (`Phase 4`) | Frontend Simplification, Unified Module Actions, Accessibility & Remaining UI Fixes | `ISS-0001`, `ISS-0002`, `ISS-0003`, `ISS-0004`, `ISS-0005`, `ISS-0006`, `ISS-0007`, `ISS-0010`, `ISS-0011`, `ISS-0012`, `ISS-0013`, `ISS-0035`, `ISS-0037` | `bun test` (with auth-gating/log/UI tests), `tsc`, `vite build` |
+| **MERIDIAN 5** (`Phase 5`) | Repo Hygiene, Dependencies, Expanded Tests, Docs Sync & Independent Re-Audit | `ISS-0008`, `ISS-0036`, `ISS-0040`, `ISS-0041` + full verification | All Rust/Bun/ESP32 checks green, independent diff re-audit, reconciled records |
 
-Each phase is a standalone reviewable outcome. No lettered subphases are needed. Keep the product buildable after every phase. A phase may add targeted tests needed for its fixes; final verification is not postponed wholesale to Phase 5.
+---
 
-## UI Phase 0 — audit and preparation (complete)
+## MERIDIAN 1 (`Phase 1`) — Firmware Build Restoration, Protocol Optimization & Tauri Backend Reliability
 
-Outcome: source and rendered browser review; 13 issue records; nine proposed requirements; current/proposed UI architecture; before screenshots and baseline validation; phased scope.
-Excluded: product modifications, hardware activity, source/version/dependency changes.
-Evidence: [audit report](AUDIT_REPORT.md), [test report](TEST_REPORT.md), [browser run](../../test/runs/ui-audit-2026-11-05/README.md).
-Gate: records reconciled, no product diff introduced, limitations disclosed. Next scope: UI Phase 1.
+- **Objective**: Restore broken ESP32 build configuration immediately, optimize and harden `protocol/`, fix all Tauri backend transport/concurrency/abort defects, and harden `tests/hardware-probe`.
+- **Issues**: `ISS-0014`, `ISS-0016`, `ISS-0017`, `ISS-0018`, `ISS-0025`, `ISS-0026`, `ISS-0027`, `ISS-0038`.
+- **Exclusions**: No wire-format breaking changes (golden fixture `protocol/tests/golden/wire_format.txt` must remain byte-for-byte compatible); no `tauri.conf.json` identifier change.
+- **Ordered Tasks**:
+  1. Restore `Firmware_Templates/.cargo/config.toml` from `f596941~1` (`ISS-0014`) and verify `cargo +esp-1.93 check`.
+  2. Update `protocol/` (`framing.rs` buffer reuse, `auth.rs` `chunks_exact(2)` + `SignedCommand`-first parse, `auth/session.rs` reject signed auth commands) and update `Firmware_Templates/Cargo.toml` `rust-version` (`ISS-0027`).
+  3. Harden `UI/src-tauri/src/{auth_link,device_keys,line_classifier,bluetooth_ports,serial_transport,wifi_transport,commands}.rs` (`ISS-0016`, `ISS-0017`, `ISS-0018`, `ISS-0026`, `ISS-0038`), keeping IPC contracts C-06/C-07 intact.
+  4. Fix `tests/hardware-probe/src/main.rs` CLI parsing, non-zero exit codes, and guaranteed `ClearKey` cleanup (`ISS-0025`).
+  5. Add targeted Rust unit tests for `serial_transport` disconnect/late-error cleanup, `wifi_transport` write-error/replacement disconnect & `stop()` race, `auth_link` `encode_line` limit, `device_keys` save-failure rollback, and `protocol` signed auth rejection.
+- **Validation**: `cargo +stable test --all-features` & `--no-default-features` & `clippy` in `protocol/`; `cargo +stable test --locked` (including `wifi_transport::tests`) & `clippy` in `UI/src-tauri/`; `cargo +stable check` in `tests/hardware-probe/`; `cargo +esp-1.93 check` in `Firmware_Templates/`; `cargo +stable fmt --check`.
+- **Rollback**: Revert per-crate changes via `git checkout -- <path>`.
 
-## Shared phase execution and verification rules
+## MERIDIAN 2 (`Phase 2`) — ESP32 Firmware Concurrency, Runtime Efficiency & Module Hardening
 
-- Before editing, inspect `git status --short`, this index and any newer instructions. Preserve the existing firmware changes and all unrelated work.
-- Use `test/runs/<new-unique-ui-run>/` for screenshots/logs and `test/build/<run>/` for diagnostic output. Retain the original baseline.
-- Run from `UI/`: `bun test`, `bun x --no-install tsc --noEmit`, and `bun x --no-install vite build --outDir ../test/build/<run>`. The last output path must be a new directory; do not empty unrelated folders.
-- Use hardware-free fixtures for failures/delays/read-only/parent-controlled states. Do not connect or move hardware just to get a screenshot.
-- Compare relevant routes at 800×600 and 1440×900 in both themes; include 1024×768, 390×844 and 200% zoom for layout changes. Verify control visibility, no document horizontal overflow, meaningful accessible names, focus order and keyboard operation. A screenshot alone does not validate interaction.
-- Reproduce the individual issue's acceptance cases; source review alone cannot close a runtime-sensitive finding.
-- Keep original wire names, UUID routing, null telemetry, parent restrictions, log payload/export and geometry contracts. Frontend capability checks supplement backend enforcement.
-- Update master README, issue index/files, requirements, repair evidence, progress, tests, cleanup and handoff. Keep `0.8.0-alpha` until a real delivery/version decision is requested; no RC is implied.
-- Recovery: revert only that phase's recorded patch/commit, never a repository-wide reset; preserve user edits and evidence. If a shared token or helper causes a broad regression, restore that layer and narrow the change.
-- At phase completion, report exactly what passed/unverified, provide before/after evidence and the next concrete scope. Further stages remain unstarted until requested.
+Split into 3 cohesive, independently verifiable sub-phases:
 
-## UI Phase 1 — visual foundations and readability
+### MERIDIAN 2A (`Phase 2A`) — Firmware Transport Deadlock Prevention, Bounding & Chunking
+- **Issues**: `ISS-0015`, `ISS-0021`, `ISS-0022`, `ISS-0029`.
+- **Tasks**:
+  1. Replace blocking `incoming.send()` with `try_send()` + drop/error reporting in `bluetooth.rs` and `wifi.rs`; bound `wifi.rs` `replies` channel (32) and Serial `console_commands` channel (128).
+  2. Prioritize/protect `Auth`/`System`/`Registration` in `bluetooth.rs` `enqueue()`, replace per-chunk `Vec` + `drain()` with `(Vec<u8>, usize)` cursor + byte budget, and extract `reset_connection()`.
+  3. Enforce overall 3 s deadline in `wifi.rs` `authenticate()`, sync `self.current` in `KeyStore::provision()`, use 8 KiB named thread in `TransportCore::build_sender()`, and use `encode_line` in `serial::send()`.
 
-**Objective/outcome:** establish a consistent, readable foundation that existing pages inherit without a structural rewrite.
-**Requirements/issues:** REQ-0001, REQ-0004 (control naming), REQ-0009; ISS-0001, 0007, 0009, 0010, 0012.
-**Affected:** `UI/src/index.css`, `theme-provider.tsx`, `components/ui/{card,button,input,select,slider,...}`, affected view strings and LED slider labeling; focused rendered fixtures/tests.
+### MERIDIAN 2B (`Phase 2B`) — Firmware Main-Loop Runtime & Hot-Path Simplification
+- **Issues**: `ISS-0028`.
+- **Tasks**:
+  1. Unify `timing.rs` (`now_us() -> u64`, `TimerState` on `u64` µs), `runtime/mod.rs`, and `runtime/tick_errors.rs` (delegating to `utilities::rate_limit::RateLimiter`) to eliminate soft-`f64` hot-path conversions.
+  2. Box `LoopStats` in `runtime::run()` and reset `Histogram` in place (`counts.fill(0)`).
+  3. Cap commands handled during `Wait::Block` (or document/align `plan_wait` cleanly without breaking `schedule.rs` tests).
+  4. Simplify `TransportCore` in `manager.rs` to drop unnecessary `Arc<TransportType>` and `Mutex<Option<Core>>`, reusing `auth_gate::peer_log`.
 
-**Ordered work:**
-1. Confirm the baseline state catalog and choose typography/control density with representative dashboard/module/log samples. Start from existing neutral/warm palette and three semantic font roles.
-2. Correct active text contrast and document semantic status/focus tokens; tune consistent readable type, spacing, heights and radii. Audit disabled styling separately.
-3. Remove the forced popup theme; model stored/resolved/system theme consistently with listener cleanup and a correctly labeled toggle.
-4. Repair corrupted UI literals and use display labels for raw wire spellings; do not rename wire/schema values.
-5. Name the actual LED range input and verify multiple instances. Normalize primitive naming APIs only as far as needed.
-6. Capture before/after foundation states and add focused regressions for contrast/token data, theme behavior and accessible input naming.
+### MERIDIAN 2C (`Phase 2C`) — Firmware Module Correctness & Cleanup
+- **Issues**: `ISS-0023`, `ISS-0024`, `ISS-0030`, `ISS-0039`.
+- **Tasks**:
+  1. Fix `Lidar` (`Rangefinder::stop_ranging` called on `end_scan`, idle `StopScan` preserves `last_scan_secs`, detect `child_mut` servo moves in `tick`, worst-case initial slew when `!commanded()`, reuse `point_map` capacity, remove redundant `now_us()` and `get_id()`).
+  2. Fix `ServoPosition` saturating math & config normalization, `StepperMotor` remove `timer.reset()` after `timer.ready()` & safe `sequence_index` + move initial emit to `first_emit()`, `Rangefinder` `set_inter_measurement_period_ms` + deduplicate I2C errors, `RemoteReceiverButton` propagate non-timeout RMT errors.
+  3. Fix `Rfid` (`stop_crypto1()` on all paths, abort `read_card` on auth failure, replace `println!` with `log::error!`, remove dead `write_chunk`), `MpuDevice` (O(1) running-sum bias, skip I2C when `Off`, rate-limit errors via `TickErrorReporter`, move `Mode` to `first_emit()`), and `JoyStick`/`ButtonModule` (`parent_id` support & zero-return hysteresis).
+  4. Remove `pre-script.rhai`, clean dead wrappers/comments in `pins.rs`, `hardware/mod.rs`, `led.rs`, `runtime/mod.rs`, `transport/mod.rs`, `button.rs`, `imu/types.rs`, `rfid_record.rs` (use `to_hex`), `stepper.rs` (`Manual`), `nec.rs` (`chunks_exact(2)`), and deduplicate `board/mod.rs` LED setup (preserving `p.pins.gpioN` in `main.rs` for `pin_map` test!).
+- **Parent Gate**: `tests/firmware-host` (`cargo test --locked`, `cargo test --locked --release`, `clippy -D warnings`), `cargo +esp-1.93 check`, `cargo +stable fmt --check`.
 
-**Exclusions:** dashboard hierarchy replacement, new navigation features, actuator command cadence, cloud/firmware changes and log retention redesign.
-**Dependencies/assumptions:** existing dependencies installed; use current primitive APIs. New test tooling/dependencies need a specific justified choice; no framework migration.
-**Risks/controls:** token defaults affect all consumers; inspect portal, focus, disabled, warning/error and canvas colors across routes. Remove font imports only after confirming no reference.
-**Acceptance:** targeted active normal text pairs meet 4.5:1; themes and selects agree; no known malformed symbols; each LED slider has a unique meaningful name; system preference mocks update correctly; shared checks pass.
-**Evidence/deliverables:** token/type/density notes, targeted tests, two-theme screenshots, updated issue/repair records. No source version/RC change.
-**Completion gate:** ISS-0001/0007/0009/0010/0012 Verified only where their stated validation passes. Next requested scope: UI Phase 2.
+## MERIDIAN 3 (`Phase 3`) — Frontend Transport Concurrency, Schema Parity, Control Correctness & LiDAR Performance
 
-## UI Phase 2 — shell, dashboard hierarchy and module identity
+- **Issues**: `ISS-0019`, `ISS-0020`, `ISS-0031`, `ISS-0032`, `ISS-0033`, `ISS-0034`.
+- **Tasks**:
+  1. Fix `UI/src/lib/store/transport.ts` listener lifecycle (idempotent/in-flight deduplication, partial-failure teardown, cleanup on Serial `Connect` error & unexpected disconnect, `Promise.allSettled` in `Disconnect`).
+  2. Fix `UI/src/components/TransportForm.tsx` mount/refresh request sequencing, unmount guard, and error separation.
+  3. Fix `UI/src/lib/Modules/lidar/geometry.ts` `resolveCellColor` (0 mm, hover > ROI > range > empty, hover independent of `roi`) and optimize `lidar/view.tsx` `PlayGround` (offscreen cached range/grid canvas, separated `MutationObserver`, granular Zustand selectors).
+  4. Align Zod schemas across `UI/src/lib/Modules/*/schema.ts` and `UI/src/lib/protocol/*.ts` with Rust integer ranges/strictness and separate incoming wire `Point` from outgoing command `PivotPoint`.
+  5. Fix interactive defects in `lidar/view.tsx` (coalesce/commit slider drag, string ROI drafts, preserve `anchor`), `servo/view.tsx` (`"Not reported°"`), `Led/view.tsx` (drag ref), `DeviceSecurityCard.tsx` (busy state), `StepperDial.tsx` (`hasPointerCapture`, single `Escape` cancel), `LogViewer.tsx` (deferred `revokeObjectURL`), `logs.ts` (string field guards), and `registry.ts` (ignore empty `lool_up_id` duplicates & clean stale lookup on kind change).
+  6. Add unit tests for `transport.ts` listener concurrency/failure, `resolveCellColor`, schema integer bounds, and `logs.ts`/`registry.ts` edge cases.
+- **Validation**: `cd UI; bun test && bun run build`.
 
-**Objective/outcome:** a useful default-size workspace whose layout makes device state and module work easy to find.
-**Requirements/issues:** REQ-0002, REQ-0003, REQ-0004, REQ-0006, REQ-0009; ISS-0002, 0011, 0013.
-**Affected:** AppLayout, Dashboard, TransportForm, Esp32StatsCard, DeviceSecurityCard, ModuleCard, shared page/state patterns and module header consumers, sidebar preference initialization.
+## MERIDIAN 4 (`Phase 4`) — Frontend Simplification, Unified Module Actions, Accessibility & Remaining UI Fixes
 
-**Ordered work:**
-1. Define PageHeader/SectionHeader and stable main/skip-navigation structure; show current route plus compact shared connection/auth context.
-2. Adapt sidebar/content breakpoints to useful remaining width, restore navigation preference, retain keyboard shortcut and narrow-screen overlay.
-3. Separate connection setup from connected summary. Keep connection/auth errors visible; disclose infrequent configuration/system details without hiding warnings.
-4. Show lookup names as module identity with type/status; put exact UUID in accessible details/copy presentation. Handle long/missing names and duplicate-name warnings.
-5. Replace accidental equal-height stretching with deliberate content-sized card layout and useful grouping; introduce shared empty/loading/error recipes only where reused.
-6. Compare viewport/zoom states and test navigation/preference/name wrapping.
+- **Issues**: `ISS-0001`, `ISS-0002`, `ISS-0003`, `ISS-0004`, `ISS-0005`, `ISS-0006`, `ISS-0007`, `ISS-0010`, `ISS-0011`, `ISS-0012`, `ISS-0013`, `ISS-0035`, `ISS-0037`.
+- **Tasks**:
+  1. Add `canSendCommands` in `UI/src/lib/auth.ts`, `useModuleCommand` hook, and `useActivityFlash` hook (`UI/src/hooks/`).
+  2. Update `Led/store.ts` & `servo/store.ts` to return command promises; remove redundant inner `.parse()` in `rangefinder`/`rfid`/`stepper`/`lidar` stores; adopt `useModuleCommand` across all 6 writable views (`ISS-0003`, `ISS-0004`, `ISS-0035`) and `useActivityFlash` across `button`/`remote-receiver`/`rfid`.
+  3. Remove unused `*View` lookup wrappers (keeping `LidarView` used by `LidarPage`), dead `components/ui/tabs.tsx`, `lib/utils.ts`, and `BuildViewCache` (`ISS-0035`).
+  4. Fix `LogViewer` stable per-message receipt IDs across rollover (`ISS-0006`), `LidarPage`/`lidar/view.tsx` partial-registration fallback (`ISS-0005`) and `"Idle"` display label for `"Idol"` (`ISS-0007`), `ModuleCard` display of `look_up_id` (`ISS-0011`), `Slider` thumb accessible label (`ISS-0012`), `ThemeProvider` `matchMedia` listener + `resolvedTheme` (`ISS-0010`), `Sidebar` cookie restore (`ISS-0013`), nested `<main>` & heading hierarchy (`ISS-0037`), composed surface contrast (`ISS-0001`), and `Esp32StatsCard` height (`ISS-0002`, preserving existing visual layout without redesign).
+- **Validation**: `cd UI; bun test && bun run build`.
 
-**Exclusions:** new module capabilities, favorites/search unless separately justified, invented telemetry, default native window-size change without a recorded reason, command semantics changes.
-**Dependencies/risks:** Phase 1 primitives stable. Connection forms must remain usable throughout mode switches and error recovery; keep one state owner.
-**Acceptance:** 800×600 use no longer requires navigating past large empty setup panels for basic connected work; no page-wide overflow at required sizes/zoom; module names identify at least three LEDs; collapse state survives reload; route heading/main/focus remain useful.
-**Evidence/deliverables:** before/after dashboard/shell matrix, navigation and name cases, updated architecture/records. Shared checks pass.
-**Recovery:** preserve transport state contract; restore shell/dashboard patch independently if navigation or connection presentation regresses.
-**Completion gate:** assigned issue tests pass and records match; native sizing still marked unverified unless actually exercised. Next requested scope: UI Phase 3.
+## MERIDIAN 5 (`Phase 5`) — Repo Hygiene, Dependencies, Expanded Tests, Docs Sync & Independent Re-Audit
 
-## UI Phase 3 — module actions and feedback
-
-**Objective/outcome:** every control communicates what is editable, what is being sent, what failed, and what the device actually reported.
-**Requirements/issues:** REQ-0004, REQ-0005, REQ-0009; ISS-0003, 0004.
-**Affected:** auth/capability presentation, LED/servo promise returns, relevant module views, command feedback helper and DeviceSecurityCard. Other stores only where needed to align results.
-
-**Ordered work:**
-1. Specify/test a capability table for USB, authenticated, pending, NoKey, rejected/failed, disconnected, parent ownership and busy.
-2. Apply eligibility and explanatory disabled reasons consistently in views/handlers, preserving backend authorization.
-3. Return LED/servo action promises; present pending/result/error locally and prevent duplicate in-flight submissions where appropriate.
-4. Document per-actuator preview/commit policy before changing any send cadence; preserve reported telemetry separate from drafts and sending state.
-5. Bring metric/primary action/advanced settings anatomy into alignment across all nine families; preserve event-only physical input meanings.
-6. Test delayed success, rejection, reconnect, stale drafts and missing telemetry with blocked IPC.
-
-**Exclusions:** firmware motion planning, bounds/protocol changes, device-key provisioning during tests, new hardware support.
-**Risks/controls:** motion controls are sensitive to accidental repeated commands; fixture tests verify emitted command count, gesture cancellation and reported/target distinction. Serial behavior must not accidentally become auth-blocked.
-**Acceptance:** read-only connections offer no enabled write affordance; failures visible without console access; no discarded rejected action promises; busy state and draft behavior clear; all existing store/protocol tests still pass.
-**Evidence/deliverables:** capability matrix, focused command regressions, module before/after states, repair traceability.
-**Recovery:** isolate capability selector and action-return changes; revert phase patch rather than weakening backend enforcement.
-**Completion gate:** assigned issues Verified with actual tests; hardware behavior remains unverified unless separately exercised. Next requested scope: UI Phase 4.
-
-## UI Phase 4 — logs and LiDAR workspaces
-
-**Objective/outcome:** reliable diagnostic inspection and a complete, understandable LiDAR page.
-**Requirements/issues:** REQ-0007, REQ-0008, REQ-0009; ISS-0005, 0006.
-**Affected:** LogViewer/log receipt metadata and tests; LidarPage, composite view and presentational children. Geometry/store changes only if necessary to preserve existing semantics.
-
-**Ordered work:**
-1. Reproduce the probable log rollover issue before finalizing a repair; introduce stable receipt identity that does not alter exported wire payloads.
-2. Verify filtering, retained row expansion/measurement, scroll behavior and empty/error states. Tune compact readability; decide optional pause/follow only with a concrete interaction requirement.
-3. Keep LiDAR header/context mounted for absent/partial registrations. Explain missing/mismatched child lookups with actionable recovery; preserve exact identifiers.
-4. Refine map/ROI/scan/telemetry hierarchy, readable units and legend, selected/target distinction and keyboard coordinate feedback. Use simulated scans, never fabricated live claims.
-5. Validate no-LiDAR/each-missing-child/complete/scanning/error cases and log retention/capacity cases at required viewports/themes.
-
-**Exclusions:** protocol renames, automatic hardware discovery redesign, firmware LiDAR control changes, unrequested visualization features.
-**Risks/controls:** log IDs must not change retention/export; LiDAR refactors must preserve coordinate transforms, ROI draft sync, stop access and parent restrictions. Keep geometry tests intact.
-**Acceptance:** LiDAR never leaves an unexplained blank route; log expansion belongs to the same retained message across overflow/filtering; map and form controls remain usable with keyboard and narrow layout; baseline suites/build pass.
-**Evidence/deliverables:** reproduction/repair evidence, populated log and LiDAR state screenshots, interaction cases and coverage updates.
-**Recovery:** keep page composition and log identity changes separable; restore phase patches without clearing actual user log history.
-**Completion gate:** assigned issues Verified or a documented disproven finding; no unsupported claim of real sensor validation. Next requested scope: UI Phase 5.
-
-## UI Phase 5 — completion and native validation
-
-**Objective/outcome:** a verified cross-page UI milestone with maintainable regression evidence.
-**Requirements/issues:** REQ-0002, REQ-0009 and all prior acceptance criteria; ISS-0008.
-**Affected:** durable fixture/test harness, targeted browser/component checks, CI if justified, remaining local UI polish, audit records.
-
-**Ordered work:**
-1. Promote the useful synthetic state cases to a maintained, deterministic harness; keep IPC/device actions blocked by construction and exclude test-only fixtures from product entry points.
-2. Complete the viewport/theme/state/keyboard matrix, including long names, multiple LEDs, overflow/details, 200% zoom, focus visibility/order, reduced motion and real accessible names.
-3. Launch the native Tauri app for disconnected navigation/theme/resize/error smoke testing without opening hardware or changing keys; compare with browser evidence and inspect runtime/CSP errors.
-4. Record any remaining screen-reader/hardware-specific limits; verify any required real device flows only when appropriate hardware work is separately authorized.
-5. Reconcile every issue/requirement, cleanup generated artifacts after retaining useful evidence, document version/delivery status.
-
-**Exclusions:** deployment, signing/distribution, hardware motion, key changes and release packaging without a separate request.
-**Dependencies/risks:** Phases 1–4 stable; avoid brittle full-screen pixel snapshots as the only assurance. Native environment gaps are gaps, not automatic product failures.
-**Acceptance:** meaningful rendered regressions enforced; shared suites/build pass; required browser matrix and native smoke checks actually run; unresolved items explicitly listed with disposition; no assertion of WCAG certification from automated checks alone.
-**Evidence/deliverables:** final test report, before/after review, closed/verified issue records, handoff and cleanup inventory. Existing version standard retained; prepare an RC only if explicitly requested.
-**Recovery:** no broad cleanup/reset; restore the last verified UI patch if release-blocking regression appears.
-**Completion gate:** all agreed UI requirements met and material unverified checks disclosed. Next requested scope, if desired: separately scoped delivery/release candidate preparation.
+- **Issues**: `ISS-0008`, `ISS-0036`, `ISS-0040`, `ISS-0041` + final re-audit of all changes.
+- **Tasks**:
+  1. Remove committed `UI/src-tauri/.rustc_info.json` and ignore it; remove unused `tauri-plugin-opener` from Tauri Cargo/lib/capabilities; fix `vite.config.ts` `import.meta.dirname`; add `tests` type-checking; migrate the 5 Phosphor icons in `select`/`sheet`/`sidebar` to `lucide-react` and clean unused dependencies safely (preserving working lockfiles); align `tests/hardware-probe/Cargo.toml` version to `0.8.0-alpha` (`ISS-0036`).
+  2. Apply minor protocol & frontend polish (`ISS-0041`).
+  3. Add comprehensive automated tests covering auth write-gating, log rollover identity, LiDAR geometry/partial registration, transport listener lifecycle, and component logic (`ISS-0008`).
+  4. Synchronize `README.md`, `Firmware_Templates/BLUETOOTH_TRANSPORT.md`, `WIFI_TRANSPORT.md`, `board/disabled_wiring.rs`, and module doc comments (`ISS-0040`).
+  5. Conduct independent re-audit of `git diff`, run full validation matrix across all crates & UI, reconcile all 41 issue records, update `CLEANUP_LOG.md`, `REPAIR_EVIDENCE.md`, `TEST_REPORT.md`, `HANDOFF.md`, and `audit/README.md`.

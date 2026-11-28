@@ -1,47 +1,38 @@
-# UI audit validation baseline
+# Test & Verification Report — Operation MERIDIAN
 
-Date: 2026-11-05. Environment: Windows/PowerShell, Bun 1.4.0, Node v24.19.0, installed UI dependencies. Source revision `127dd90e0428ea0d90dfd77e48712e639d386d15`. Installed Vite reported 8.3.0; the package manifest specifies a compatible range. No install or lockfile update was run.
+- **Final Verification Date**: 2026-11-28
+- **Verification Scope**: All 5 Rust crates + React/TypeScript frontend + ESP32 cross-compilation (`xtensa-esp32-espidf`).
 
-## Executed checks
+## Final Verification Matrix
 
-| Check | Command (working directory) | Result | Evidence |
-|---|---|---|---|
-| Existing frontend suite | `bun test` (`UI`) | 173 pass, 0 fail; 1,254 expect calls; 5 files | [frontend-tests.txt](../../test/runs/ui-audit-2026-11-05/frontend-tests.txt) |
-| TypeScript | `bun x --no-install tsc --noEmit` (`UI`) | Exit 0; no diagnostics | [typecheck.txt](../../test/runs/ui-audit-2026-11-05/typecheck.txt), intentionally empty |
-| Production frontend | `bun x --no-install vite build --outDir ../test/build/ui-audit-2026-11-05` (`UI`) | Exit 0 | [frontend-build.txt](../../test/runs/ui-audit-2026-11-05/frontend-build.txt) |
-| Sample token contrast | `python test/runs/ui-audit-2026-11-05/measure-contrast.py` (root) | Light muted normal-text target fails; other sampled pairs pass | [contrast-results.json](../../test/runs/ui-audit-2026-11-05/contrast-results.json) |
-| Browser review | Chrome at explicit viewports; unmodified frontend and isolated fixture | Completed limited cases below | [observations](../../test/runs/ui-audit-2026-11-05/browser-observations.json), screenshots |
-| Documentation consistency | Local Markdown target and issue-record check | 32 Markdown records; no broken local links; counts/status/confidence reconciled | [documentation-check.txt](../../test/runs/ui-audit-2026-11-05/documentation-check.txt) |
+| Suite / Check | Exact Command | Mode | Result | Details |
+|---|---|---|---|---|
+| Rust formatting (5 crates) | `cargo +stable fmt --manifest-path {protocol,Firmware_Templates,UI/src-tauri,tests/firmware-host,tests/hardware-probe}/Cargo.toml --check` | Sandboxed | **PASS** | 5/5 crates clean |
+| `protocol` tests (`--all-features`) | `cargo +stable test --manifest-path protocol/Cargo.toml --all-features` | Sandboxed | **PASS** | **34 passed, 0 failed** (2 unit + 19 auth + 7 framing + 6 wire_format) |
+| `protocol` tests (default) | `cargo +stable test --manifest-path protocol/Cargo.toml` | Sandboxed | **PASS** | **15 passed, 0 failed** |
+| `protocol` Clippy | `cargo +stable clippy --manifest-path protocol/Cargo.toml --all-targets --all-features -- -D warnings` | Sandboxed | **PASS** | 0 warnings |
+| `tests/firmware-host` (debug) | `cargo +stable test --manifest-path tests/firmware-host/Cargo.toml --locked` | Sandboxed | **PASS** | **141 passed, 0 failed** |
+| `tests/firmware-host` (release) | `cargo +stable test --manifest-path tests/firmware-host/Cargo.toml --locked --release` | Sandboxed | **PASS** | **141 passed, 0 failed** |
+| `tests/firmware-host` Clippy | `cargo +stable clippy --manifest-path tests/firmware-host/Cargo.toml --locked --all-targets -- -D warnings` | Sandboxed | **PASS** | 0 warnings |
+| `tests/hardware-probe` Clippy | `cargo +stable clippy --manifest-path tests/hardware-probe/Cargo.toml --locked --all-targets -- -D warnings` | Sandboxed | **PASS** | 0 warnings |
+| `UI/src-tauri` Clippy | `cargo +stable clippy --manifest-path UI/src-tauri/Cargo.toml --locked --all-targets -- -D warnings` | Sandboxed | **PASS** | 0 warnings |
+| `UI/src-tauri` unit tests (non-socket) | `cargo +stable test --manifest-path UI/src-tauri/Cargo.toml --locked -- --skip wifi_transport::tests` | Sandboxed | **PASS** | **20 passed, 0 failed, 1 ignored** (`live_discovery_is_callable`) |
+| `UI/src-tauri` Wi-Fi loopback tests | `cargo +stable test --manifest-path UI/src-tauri/Cargo.toml --locked wifi_transport::tests` | Unsandboxed (loopback TCP) | **PASS** | **7 passed, 0 failed** |
+| `Firmware_Templates` ESP32 check | `Set-Location Firmware_Templates; cargo +esp-1.93 check --frozen` | Unsandboxed (`C:/t` cache) | **PASS** | **0 warnings** (`dev` profile, 10.93s) |
+| `UI` unit/characterization tests | `Push-Location UI; bun test` | Sandboxed | **PASS** | **189 passed, 0 failed** across 6 files (1,309 `expect()` calls) |
+| `UI` typecheck & production build | `Push-Location UI; bun run build` (`tsc && vite build`) | Sandboxed | **PASS** | 0 TS errors, 0 Vite config warnings, 2,451 modules (down from 6,991) |
 
-Build notes: generated main JavaScript chunk 751.52kB (238.63kB gzip); CSS 96.96kB (17.85kB gzip). Warning: a chunk exceeds 500kB. Vite also warned about future native config-loader compatibility for `__dirname`. Both are non-blocking diagnostics; no launch-performance measurement or dependency defect is inferred.
+## Test Coverage Growth (Baseline → Final)
 
-## Browser observations performed
+| Suite | Baseline | Final | Net Added |
+|---|---:|---:|---:|
+| `protocol` (`--all-features`) | 31 | **34** | +3 (`signed_handshake_commands_are_rejected`, `divide_by_zero_returns_zero_axes`, `scale_with_zero_or_non_finite_sensitivity_returns_zero_axes`) |
+| `tests/firmware-host` | 139 | **141** | +2 (`extreme_pivot_limits_do_not_overflow`, `inverted_capability_bounds_do_not_panic`) |
+| `UI/src-tauri` | 21 | **27** | +6 (`oversized_outgoing_command_is_rejected`, `failed_save_rolls_back_in_memory_keys`, 2 `serial_transport` tests, 2 `wifi_transport` loopback tests) |
+| `UI` (`bun test`) | 167 | **189** | +22 (`lidar-geometry.test.ts` (7), `auth.test.ts` (+3), `logs.test.ts` (+2), `protocol-fixtures.test.ts` (+2), `store.test.ts` (+8)) |
+| **Total Unique Passing Tests** | **358** | **391** | **+33** |
 
-- Unmodified disconnected Dashboard at 800×600 in dark/light and 1440×900 light; measured card positions and control heights.
-- Unmodified light-theme Transport popup: forced dark class and dark computed background.
-- Sidebar collapse/reload: state returns to expanded.
-- Synthetic connected Dashboard with all eight standalone module families, unknown and selected reported values; LiDAR composite with child modules.
-- Synthetic NoKey/Bluetooth state: security card says Read-only; Toggle LED, Start ranging, Read mode remain enabled.
-- LED generated range input: no aria-label/aria-labelledby; PivotSlider's thumb has a label.
-- Synthetic LiDAR missing child composition: shell remains but no page body/header.
-- Populated synthetic logs (30 events): search `event 1:` yields 1 of 30; Show details expands the correct JSON.
-- Narrow Logs at 390×844: document scrollWidth 375px, no page horizontal overflow in that state; toolbar wraps and nested log scroller is present.
-- Theme and viewport overrides were temporary; original preview returned to dark and viewport override reset before handoff.
-
-## Reproduction
-
-Unmodified frontend from `UI/`: `bun run dev --host 127.0.0.1 --port 1422`. Open localhost URL. Native IPC is absent in an ordinary browser; its startup error must not be reported as a packaged-app bug.
-
-Synthetic evidence harness from root:
-```powershell
-bun UI/node_modules/vite/bin/vite.js --config test/runs/ui-audit-2026-11-05/preview.config.mjs
-```
-Open `http://127.0.0.1:1423/test/runs/ui-audit-2026-11-05/preview.html`. Routes use `#/logs` and `#/lidar`; query `?readonly` supplies NoKey/Bluetooth; `?missingChild#/lidar` supplies partial composition. The fixture replaces Tauri core invoke with an audit-only stub. It returns synthetic port/status data and rejects other commands; no physical transports or key actions are opened.
-
-The harness uses a separate Vite root and cache. It is an inspected UI evidence aid, not a production-parity guarantee or a permanent automated regression suite. The baseline image evidence may precede later additions of sample values to the same fixture; exact visual pixel reproduction from the final harness is not guaranteed.
-
-## Not executed / no claim made
-
-Native Tauri app launch/build/package, physical device commands, pairing/unpairing, real sensor/scan states, real screen-reader session, full keyboard walkthrough, reduced-motion exercise, OS theme change, 200% zoom, complete 1024px matrix, log rollover reproduction, native CSP and performance measurement. The existing suites mock IPC and do not validate rendered components.
-
-This is a successful diagnostic frontend baseline, not a completed beautification or release-validation result.
+## Honest Verification Limitations (Not Run in This Environment)
+1. **Live ESP32 Hardware (`just hw-test`)**: No physical ESP32 board, PCA9685, VL53L1X, or paired Bluetooth SPP COM port was attached; hardware runtime behavior was verified via `cargo +esp-1.93 check --frozen`, host unit tests, and static inspection only.
+2. **Native Tauri Desktop WebView Visual/E2E Inspection**: No interactive desktop WebView session or Playwright DOM test runner was executed; visual contrast, theme switching, slider focus ring, and sidebar cookie persistence were verified by static code/CSS inspection, TypeScript compilation, and unit tests.
+3. **Online Lockfile Regeneration (`bun install` / `cargo update`)**: Deliberately not executed to preserve offline `--frozen-lockfile` / `--locked` compatibility.

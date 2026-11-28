@@ -1,21 +1,17 @@
-# UI audit cleanup and retention
+# Cleanup Log — Operation MERIDIAN
 
-Date: 2026-11-05.
+## Dead First-Party Source & Tracked Build Artifacts Removed
+1. `Firmware_Templates/pre-script.rhai` — Unused template script referencing stale board targets (`ISS-0039`).
+2. `UI/src/components/ui/tabs.tsx` — Unused shadcn component with zero imports (`ISS-0035`).
+3. `UI/src/lib/utils.ts` — Unused `cn` wrapper duplicated by npm `cn` package (`ISS-0035`).
+4. `UI/src-tauri/.rustc_info.json` — Accidentally tracked Cargo build metadata; deleted and added to `UI/src-tauri/.gitignore` (`ISS-0036`).
 
-| Artifact | State / reason |
-|---|---|
-| audit/ | Retained durable findings, roadmap and handoff |
-| test/runs/ui-audit-2026-11-05/*.png | Retained before screenshots; all synthetic files labeled in filename/index |
-| test/runs/ui-audit-2026-11-05/*.txt and *.json | Retained test/build/measurement/browser observations |
-| preview.html / preview.tsx / preview.config.mjs / mock-core.ts | Retained reproducible isolated fixture; no product entry-point changes |
-| measure-contrast.py | Retained reproducible token calculation |
-| test/build/ui-audit-2026-11-05/ | Retained disposable diagnostic frontend build; not a release. May be removed later after confirming evidence retention needs |
-| test/.gitignore | Added narrowly scoped ignores for diagnostic build outputs and per-run Vite caches; evidence and fixture sources remain visible to Git |
-| test/runs/ui-audit-2026-11-05/vite-cache/ | Disposable fixture dependency cache; retained for repeat inspection |
-| UI/node_modules/.vite/ | Existing dependency cache may have been updated by the original Vite preview; unavoidable tool convention, ignored by Git. No dependency install performed |
-| UI/vite.config.ts.timestamp-* | Vite created a transient config import wrapper during diagnostics; ignored *.tmp, and it may disappear on normal tool shutdown. No product configuration was edited |
-| release/ | Reserved, no candidate output |
-| Preview processes | Audit-created servers on 1420, 1422 and 1423 stopped via their tool sessions at handoff |
-| Browser | Temporary viewport override reset; original preview theme restored to dark; audit-created tab left ephemeral for automatic cleanup |
+## Disposable Build Artifacts Cleaned
+1. `Firmware_Templates/target/` — Disposable partial build directory created during Phase 0's initial diagnostic check before `Firmware_Templates/.cargo/config.toml` (`target-dir = "C:/t"`) was restored. Removed cleanly in MERIDIAN 5.
 
-No pre-existing file, previous release, log history, key, firmware edit, or dependency directory was deleted. No repository-wide cleanup/reset. Placeholder README files retain intentionally empty workspace areas. Generated build/cache files remain disposable and are not required in a future commit; retain the reports/screenshots/harness that support findings.
+## Protected & Preserved Paths (Untouched)
+- `docs/audits/**` — Untouched.
+- `audit/archive/ui-audit-2026-11-05/**` — Preserved verbatim.
+- `test/runs/ui-audit-2026-11-05/**` — Untouched.
+- `C:/t` — External ESP32 build cache preserved untouched.
+- `Firmware_Templates/src/board/mod.rs` active LiDAR wiring — Preserved verbatim.

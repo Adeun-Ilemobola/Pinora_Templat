@@ -4,7 +4,7 @@ version = "0.8.0-alpha"
 authors = [""]
 edition = "2021"
 resolver = "2"
-rust-version = "1.82"
+rust-version = "1.88"
 
 [profile.release]
 opt-level = "s"

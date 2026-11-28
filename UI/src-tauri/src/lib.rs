@@ -4,11 +4,15 @@
 //! * `commands`: the IPC surface (`invoke` names are a contract, C-06).
 //! * `serial_transport`: USB serial / Bluetooth SPP COM ports.
 //! * `bluetooth_ports`: Windows discovery of outgoing SPP ports.
-//! * `line_classifier`: splits COM lines into protocol messages and console text.
+//! * `line_classifier`: splits COM/Wi-Fi lines into protocol, auth, and console lines.
 //! * `wifi_transport`: authenticated TCP listener for the Wi-Fi firmware transport.
+//! * `auth_link`: backend-only protocol v2 mutual authentication & command signing.
+//! * `device_keys`: local persistence of paired-device HMAC keys (never sent to UI).
+//! * `events`: `EventSink` abstraction for Tauri event emission and unit testing.
 //!
 //! Events emitted to the frontend: `espState` (one validated protocol line),
-//! `espConsole` (any other COM line, added in Phase 1C), and `wifiConnection`,
+//! `espConsole` (any other COM line, added in Phase 1C), `deviceAuth` (authentication
+//! status and USB pairing outcomes, added in Phase 2B), and `wifiConnection`,
 //! `bluetoothConnection` and `serialConnection` (added in Phase 2A; `"Disconnected"`
 //! only) with `"Connected"` / `"Disconnected"`, contract C-07.
 
@@ -65,7 +69,6 @@ pub fn run() {
             app.manage(Mutex::new(None::<WifiTransport>));
             Ok(())
         })
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::start_port,
             commands::get_available_ports,

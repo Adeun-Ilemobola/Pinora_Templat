@@ -26,6 +26,13 @@ impl Axes {
     }
 
     pub fn divide(self, amount: u16) -> Axes {
+        if amount == 0 {
+            return Axes {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            };
+        }
         Axes {
             x: self.x / amount as f32,
             y: self.y / amount as f32,
@@ -36,6 +43,13 @@ impl Axes {
 
 impl RawAxes {
     pub fn scale(self, sensitivity: f32) -> Axes {
+        if sensitivity == 0.0 || !sensitivity.is_finite() {
+            return Axes {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            };
+        }
         Axes {
             x: self.x as f32 / sensitivity,
             y: self.y as f32 / sensitivity,
@@ -44,7 +58,7 @@ impl RawAxes {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MpuDeviceMode {
     Collecting,
     Idle,
@@ -57,4 +71,43 @@ pub enum ImuEvent {
     Gyro { raw_axes: RawAxes, axes: Axes },
     Accel { raw_axes: RawAxes, axes: Axes },
     Mode { mode: MpuDeviceMode },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn divide_by_zero_returns_zero_axes() {
+        let a = Axes {
+            x: 1.0,
+            y: -2.0,
+            z: 3.0,
+        };
+        assert_eq!(
+            a.divide(0),
+            Axes {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn scale_with_zero_or_non_finite_sensitivity_returns_zero_axes() {
+        let r = RawAxes {
+            x: 100,
+            y: -200,
+            z: 300,
+        };
+        let zero = Axes {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        assert_eq!(r.scale(0.0), zero);
+        assert_eq!(r.scale(f32::NAN), zero);
+        assert_eq!(r.scale(f32::INFINITY), zero);
+    }
 }

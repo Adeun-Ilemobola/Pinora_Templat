@@ -25,7 +25,7 @@ use crate::core::transport::serial;
 /// Starts the console reader. `forward` is `Some` in the Serial image.
 pub fn spawn(
     keys: Arc<KeyStore>,
-    forward: Option<mpsc::Sender<IncomingCommand>>,
+    forward: Option<mpsc::SyncSender<IncomingCommand>>,
 ) -> anyhow::Result<()> {
     thread::Builder::new()
         .name("usb-console".into())
@@ -34,7 +34,7 @@ pub fn spawn(
     Ok(())
 }
 
-fn run(keys: &KeyStore, forward: Option<&mpsc::Sender<IncomingCommand>>) {
+fn run(keys: &KeyStore, forward: Option<&mpsc::SyncSender<IncomingCommand>>) {
     let mut framer = LineFramer::new(MAX_LINE_BYTES);
     let mut buffer = [0u8; 256];
 
@@ -86,9 +86,11 @@ fn run(keys: &KeyStore, forward: Option<&mpsc::Sender<IncomingCommand>>) {
                     Err(error) => failure(format!("Clearing the key failed: {error}")),
                 }),
                 Ok(ConsoleRoute::Forward(command)) => {
-                    log::info!("Parsed command: {:?}", command);
+                    log::debug!("Parsed command: {:?}", command);
                     if let Some(sender) = forward {
-                        let _ = sender.send(command);
+                        if let Err(mpsc::TrySendError::Full(_)) = sender.try_send(command) {
+                            log::warn!("Serial command queue full; dropping command");
+                        }
                     }
                 }
                 Ok(ConsoleRoute::Ignore(reason)) => log::warn!("Console line ignored: {reason}"),

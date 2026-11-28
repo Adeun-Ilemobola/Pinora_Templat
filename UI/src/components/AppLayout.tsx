@@ -30,10 +30,7 @@ export function AppLayout() {
   const logsActive = !!useMatch("/logs");
   const connectionStatus = useModuleFront((state) => state.PortStat);
 
-  const {
-    theme,
-    setTheme
-  } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
 
   return (
     <TooltipProvider>
@@ -86,7 +83,7 @@ export function AppLayout() {
             </SidebarGroup>
           </SidebarContent>
           <SidebarFooter className="p-4 group-data-[collapsible=icon]:hidden">
-            <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/50 p-3">
+            <div className="rounded-xl border border-sidebar-border bg-card p-3 text-card-foreground">
               <div className="flex items-center gap-2 text-xs font-medium">
                 <span className={`size-1.5 rounded-full ${connectionStatus === "Connected" ? "bg-success" : "bg-muted-foreground"}`} />
                 {connectionStatus}
@@ -106,9 +103,9 @@ export function AppLayout() {
               className="ml-auto rounded-full border border-border bg-card"
               variant="ghost"
               size="icon"
-              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-              {theme === "dark" ? <Sun /> : <Moon />}
+              aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>
+              {resolvedTheme === "dark" ? <Sun /> : <Moon />}
             </Button>
           </header>
           <div className="mx-auto w-full max-w-[1600px] space-y-7 p-4 md:p-6 lg:p-8 xl:p-10">

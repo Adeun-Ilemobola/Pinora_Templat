@@ -1,9 +1,11 @@
 import { z } from "zod";
 
+const u32 = z.number().int().min(0).max(4_294_967_295);
+
 export const LedEventSchema = z.union([
   z.strictObject({
     Brightness: z.strictObject({
-      level: z.number(),
+      level: u32,
     }),
   }),
 ]);
@@ -13,7 +15,7 @@ export type LedEvent = z.infer<typeof LedEventSchema>;
 export const LedCommandSchema = z.union([
   z.strictObject({
     SetState: z.strictObject({
-      state: z.number(),
+      state: u32,
     }),
   }),
 

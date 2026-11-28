@@ -83,38 +83,27 @@ impl<'d> MpuDevice<'d> {
             err_data
         })?;
 
+        let zero_axes = Axes {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
         let imu = MpuDevice {
             mpu: new_mpi,
             core,
             mode: MpuDeviceMode::Collecting,
-            point_count: 1,
+            point_count: 0,
             point_count_max: 200,
 
             accel_raw: RawAxes { x: 0, z: 0, y: 0 },
-            accel: Axes {
-                x: 0.0,
-                z: 0.0,
-                y: 0.0,
-            },
-            bias_accel: Axes {
-                x: 0.0,
-                z: 0.0,
-                y: 0.0,
-            },
-            bias_collection_accel: vec![],
+            accel: zero_axes,
+            bias_accel: zero_axes,
+            bias_sum_accel: zero_axes,
 
-            gyro: Axes {
-                x: 0.0,
-                z: 0.0,
-                y: 0.0,
-            },
+            gyro: zero_axes,
             gyro_raw: RawAxes { x: 0, z: 0, y: 0 },
-            bias_gyro: Axes {
-                x: 0.0,
-                z: 0.0,
-                y: 0.0,
-            },
-            bias_collection_gyro: vec![],
+            bias_gyro: zero_axes,
+            bias_sum_gyro: zero_axes,
 
             gyro_limit: RateLimiter::per_second(IMU_SAMPLES_PER_SECOND),
             accel_limit: RateLimiter::per_second(IMU_SAMPLES_PER_SECOND),
@@ -151,51 +140,43 @@ impl<'d> MpuDevice<'d> {
         Ok(RawAxes { x, y, z })
     }
     fn tick_inner(&mut self) -> Result<(), ()> {
-        let new_gyro = self.raw_gyro().map_err(|err| {
-            self.emit(ModuleEvent::SysLog(SysLogEvent {
-                priority: LogPriority::Critical,
-                text: "Gyro error".to_string(),
-                raw_err: Some(format!("{:?}", err)),
-            }));
-        })?;
-        let new_accel = self.raw_accel().map_err(|err| {
-            self.emit(ModuleEvent::SysLog(SysLogEvent {
-                priority: LogPriority::Critical,
-                text: "Accel error".to_string(),
-                raw_err: Some(format!("{:?}", err)),
-            }));
-        })?;
+        if matches!(self.mode, MpuDeviceMode::Off) {
+            return Ok(());
+        }
+
+        // Propagate I2C faults so `TickErrorReporter` rate-limits SysLogs (avoids
+        // 1,000 Critical SysLogs/s flooding the transport queue).
+        let new_gyro = self.raw_gyro().map_err(|_| ())?;
+        let new_accel = self.raw_accel().map_err(|_| ())?;
 
         match self.mode {
             MpuDeviceMode::Collecting => {
-                self.bias_collection_accel
-                    .push(new_accel.scale(ACCEL_SENSITIVITY));
-                self.bias_collection_gyro
-                    .push(new_gyro.scale(GYRO_SENSITIVITY));
+                let scaled_accel = new_accel.scale(ACCEL_SENSITIVITY);
+                let scaled_gyro = new_gyro.scale(GYRO_SENSITIVITY);
+                self.bias_sum_accel = self.bias_sum_accel.add(&scaled_accel);
+                self.bias_sum_gyro = self.bias_sum_gyro.add(&scaled_gyro);
+                self.point_count += 1;
 
                 if self.point_count >= self.point_count_max {
-                    for axes in self.bias_collection_accel.iter() {
-                        self.bias_accel = self.bias_accel.add(axes);
-                    }
-                    for axes in self.bias_collection_gyro.iter() {
-                        self.bias_gyro = self.bias_gyro.add(axes);
-                    }
-
-                    self.bias_accel = self.bias_accel.divide(self.point_count_max.clone());
-                    self.bias_gyro = self.bias_gyro.divide(self.point_count_max.clone());
-
-                    self.mode = MpuDeviceMode::Idle;
+                    let count = self.point_count.max(1);
+                    self.bias_accel = self.bias_sum_accel.divide(count);
+                    self.bias_gyro = self.bias_sum_gyro.divide(count);
+                    self.bias_sum_accel = Axes {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    };
+                    self.bias_sum_gyro = Axes {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    };
                     self.point_count = 0;
-                    self.bias_collection_gyro.clear();
-                    self.bias_collection_accel.clear();
+                    self.mode = MpuDeviceMode::Idle;
                     self.emit(ModuleEvent::Imu(ImuEvent::Mode {
                         mode: self.mode.clone(),
                     }));
-
-                    return Ok(());
                 }
-
-                self.point_count += 1;
             }
             MpuDeviceMode::Idle => {
                 self.update_gyro(new_gyro);
@@ -216,12 +197,7 @@ impl<'d> MpuDevice<'d> {
             self.gyro_dirty = true;
         }
         // Coalesced: the latest reading is sent at most IMU_SAMPLES_PER_SECOND times.
-        if self.gyro_dirty
-            && matches!(
-                self.gyro_limit.admit(now_us() as u64),
-                Admission::Admit { .. }
-            )
-        {
+        if self.gyro_dirty && matches!(self.gyro_limit.admit(now_us()), Admission::Admit { .. }) {
             self.gyro_dirty = false;
             self.emit(ModuleEvent::Imu(ImuEvent::Gyro {
                 raw_axes: self.gyro_raw,
@@ -239,12 +215,7 @@ impl<'d> MpuDevice<'d> {
             self.accel.y = cover.y - self.bias_accel.y;
             self.accel_dirty = true;
         }
-        if self.accel_dirty
-            && matches!(
-                self.accel_limit.admit(now_us() as u64),
-                Admission::Admit { .. }
-            )
-        {
+        if self.accel_dirty && matches!(self.accel_limit.admit(now_us()), Admission::Admit { .. }) {
             self.accel_dirty = false;
             self.emit(ModuleEvent::Imu(ImuEvent::Accel {
                 raw_axes: self.accel_raw,
@@ -254,9 +225,8 @@ impl<'d> MpuDevice<'d> {
     }
 }
 impl<'d> Module for MpuDevice<'d> {
-    fn register(&self) -> Result<(), EmitterError> {
-        // Registration precedes the initial runtime event in the shared FIFO.
-        self.emit_registration()?;
+    /// Replays the current IMU mode (at boot and on rediscovery).
+    fn first_emit(&mut self) -> Result<(), EmitterError> {
         self.emit(ModuleEvent::Imu(ImuEvent::Mode {
             mode: self.mode.clone(),
         }));
@@ -270,12 +240,7 @@ impl<'d> Module for MpuDevice<'d> {
     fn core(&self) -> &ModuleCore {
         &self.core
     }
-    fn handle_command(&mut self, command: &ModuleCommand) -> anyhow::Result<()> {
-        match command {
-            _ => {
-                // Ignore commands intended for other module types.
-            }
-        }
+    fn handle_command(&mut self, _command: &ModuleCommand) -> anyhow::Result<()> {
         Ok(())
     }
 }

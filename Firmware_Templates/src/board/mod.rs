@@ -30,6 +30,34 @@ use crate::modules::actuators::led::LedModule;
 use crate::modules::composite::lidar::Lidar;
 use embedded_hal_bus::i2c::RcDevice;
 
+fn add_led<'d, P, C>(
+    modules: &mut ModuleRegistry<'d>,
+    shared: &Rc<RefCell<HardwareContext<'d>>>,
+    pin: P,
+    channel: C,
+    name: &str,
+    sync_sender: &TransportEmitter,
+) -> anyhow::Result<()>
+where
+    P: OutputPin + 'd,
+    C: ledc::LedcChannel<SpeedMode = ledc::LowSpeed> + 'd,
+{
+    let led = {
+        let hardware = shared.borrow();
+        LedModule::new(
+            pin,
+            channel,
+            name.to_string(),
+            &hardware.led_timer,
+            None,
+            sync_sender.clone(),
+        )?
+    };
+    let id = led.id().to_owned();
+    modules.insert(id, Box::new(led));
+    Ok(())
+}
+
 /// Constructs the modules of this image and inserts them into `modules`, keyed by
 /// their runtime UUID. Construction order is `led1`, `led2`, `led3`, `lidar`.
 #[allow(clippy::too_many_arguments)]
@@ -52,52 +80,9 @@ where
     C1: ledc::LedcChannel<SpeedMode = ledc::LowSpeed> + 'd,
     C2: ledc::LedcChannel<SpeedMode = ledc::LowSpeed> + 'd,
 {
-    let led1 = {
-        let hardware = shared.borrow();
-
-        LedModule::new(
-            gpio12,
-            channel0,
-            "led1".to_string(),
-            &hardware.led_timer,
-            None,
-            sync_sender.clone(),
-        )?
-    };
-    let led1_id = led1.id().to_owned();
-    modules.insert(led1_id, Box::new(led1));
-
-    let led2 = {
-        let hardware = shared.borrow();
-
-        LedModule::new(
-            gpio14,
-            channel1,
-            "led2".to_string(),
-            &hardware.led_timer,
-            None,
-            sync_sender.clone(),
-        )?
-    };
-
-    let led2_id = led2.id().to_owned();
-    modules.insert(led2_id, Box::new(led2));
-
-    let led3 = {
-        let hardware = shared.borrow();
-
-        LedModule::new(
-            gpio27,
-            channel2,
-            "led3".to_string(),
-            &hardware.led_timer,
-            None,
-            sync_sender.clone(),
-        )?
-    };
-
-    let led3_id = led3.id().to_owned();
-    modules.insert(led3_id, Box::new(led3));
+    add_led(modules, shared, gpio12, channel0, "led1", sync_sender)?;
+    add_led(modules, shared, gpio14, channel1, "led2", sync_sender)?;
+    add_led(modules, shared, gpio27, channel2, "led3", sync_sender)?;
 
     // The PCA9685 and the VL53L1X share the I²C0 bus. Boot fails here if either is missing.
     let i2c_bus = shared.borrow().i2c_bus.clone();

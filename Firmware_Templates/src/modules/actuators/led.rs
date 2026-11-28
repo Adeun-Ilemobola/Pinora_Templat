@@ -64,9 +64,6 @@ impl<'d> LedModule<'d> {
 
         Ok(())
     }
-    pub fn get_state(&self) -> anyhow::Result<&u32> {
-        Ok(&self.state)
-    }
 
     pub fn toggle(&mut self) -> anyhow::Result<()> {
         self.set_state(toggled_level(self.state))

@@ -38,7 +38,7 @@ pub fn step_to_angle(step: f32) -> f32 {
 
 /// Index into the 8-entry half-step coil sequence for a position.
 pub fn sequence_index(step: f32) -> usize {
-    step.rem_euclid(8.0) as usize
+    (step.rem_euclid(8.0) as usize) % 8
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -311,15 +311,19 @@ impl StepperMotion {
                     output.events.push(StepperMotorEvent::GetPivotPoint {
                         pivot_point: toward,
                     });
-                    output.events.push(self.angle_event());
-                    output.events.push(self.mode_event());
-                    self.mode = Mode::Homing {
-                        cycle: cycle + 1,
-                        toward: match toward {
-                            PivotPoint::Max => PivotPoint::Min,
-                            PivotPoint::Min => PivotPoint::Max,
-                        },
-                    };
+                    if cycle >= HOMING_CYCLES {
+                        self.become_idle(&mut output);
+                    } else {
+                        output.events.push(self.angle_event());
+                        output.events.push(self.mode_event());
+                        self.mode = Mode::Homing {
+                            cycle: cycle + 1,
+                            toward: match toward {
+                                PivotPoint::Max => PivotPoint::Min,
+                                PivotPoint::Min => PivotPoint::Max,
+                            },
+                        };
+                    }
                 }
             }
             Mode::Pivot { point } => {

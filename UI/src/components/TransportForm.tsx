@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, Cable } from "lucide-react";
 import { useModuleFront } from "@/lib/Modulefront";
@@ -43,30 +43,41 @@ export function TransportForm() {
   const [bluetoothPorts, setBluetoothPorts] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
   const connected = status === "Connected" || status === "Listening";
   const displayStatus = mode === "Wi-Fi" && status === "Disconnected" ? "Stopped" : status;
   const validWifiPort = Number.isInteger(Number(wifiPortInput)) &&
     Number(wifiPortInput) >= 1 && Number(wifiPortInput) <= 65535;
   async function refresh() {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
-    setError(null);
+    setRefreshError(null);
     const [serial, bluetooth] = await Promise.allSettled([
       invoke<string[]>("get_available_ports"),
       invoke<string[]>("get_available_bluetooth_ports"),
     ]);
+    if (!mountedRef.current || seq !== refreshSeqRef.current) return;
     setPorts(serial.status === "fulfilled" ? serial.value : []);
     setBluetoothPorts(bluetooth.status === "fulfilled" ? bluetooth.value : []);
     const errors = [
       serial.status === "rejected" && `Serial ports: ${String(serial.reason)}`,
       bluetooth.status === "rejected" && `Bluetooth ports: ${String(bluetooth.reason)}`,
     ].filter(Boolean);
-    setError(errors.length ? errors.join("; ") : null);
+    setRefreshError(errors.length ? errors.join("; ") : null);
     setLoading(false);
   }
   useEffect(() => {
+    mountedRef.current = true;
     void refresh();
-    void refreshWifiStatus().catch((err) => setError(String(err)));
+    void refreshWifiStatus().catch((err) => {
+      if (mountedRef.current) setActionError(String(err));
+    });
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
   useEffect(() => {
     setWifiPortInput(wifiPort ? String(wifiPort) : "");
@@ -76,18 +87,21 @@ export function TransportForm() {
   }, [activeMode]);
   async function changeConnection() {
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       if (connected) await disconnect();
       else if (mode === "Wi-Fi") await connectWifi(Number(wifiPortInput));
       else if (mode === "Bluetooth") await connectBluetooth(name);
       else await connect(name, Number(rate));
     } catch (err) {
-      setError(String(err));
+      if (mountedRef.current) setActionError(String(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
+  const combinedErrors = Array.from(
+    new Set([actionError, portError, refreshError].filter((msg): msg is string => Boolean(msg))),
+  );
   return (
     <Card className="surface-highlight h-full">
       <CardHeader>
@@ -224,10 +238,10 @@ export function TransportForm() {
             No serial ports found. Attach a device and refresh.
           </p>
         )}
-        {(error || portError) && (
+        {combinedErrors.length > 0 && (
           <Alert variant="destructive">
             <AlertDescription className="break-words">
-              {error || portError}
+              {combinedErrors.join(" · ")}
             </AlertDescription>
           </Alert>
         )}

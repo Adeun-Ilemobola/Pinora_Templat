@@ -78,9 +78,11 @@ fn pulses(symbols: &[Symbol]) -> Vec<nec::Pulse> {
 
 impl<'d> Module for RemoteReceiverButton<'d> {
     fn tick(&mut self) -> Result<(), ModuleError> {
-        // A timeout means no frame has finished yet; the capture keeps running.
-        let Ok(count) = self.rx.receive(&mut self.symbols, &self.receive) else {
-            return Ok(());
+        // A timeout means no frame has finished yet; propagate real RMT hardware errors.
+        let count = match self.rx.receive(&mut self.symbols, &self.receive) {
+            Ok(count) => count,
+            Err(error) if error.code() == esp_idf_svc::sys::ESP_ERR_TIMEOUT => return Ok(()),
+            Err(_) => return Err(ModuleError::OperationFailed),
         };
         if let Some(command) = nec::decode(&pulses(&self.symbols[..count.min(MAX_SYMBOLS)])) {
             self.emit(RemoteReceiver(RemoteButtonEvent::Click {

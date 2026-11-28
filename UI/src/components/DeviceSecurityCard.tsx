@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { useModuleFront } from "@/lib/Modulefront";
 import { describeAuth, type AuthTone } from "@/lib/auth";
@@ -6,9 +7,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 
 const toneClass: Record<AuthTone, string> = {
-  ok: "text-emerald-600 dark:text-emerald-400",
+  ok: "text-emerald-700 dark:text-emerald-400",
   info: "text-muted-foreground",
-  warning: "text-amber-600 dark:text-amber-400",
+  warning: "text-amber-800 dark:text-amber-400",
   error: "text-destructive",
 };
 
@@ -21,11 +22,22 @@ export function DeviceSecurityCard() {
   const pair = useModuleFront((s) => s.PairDevice);
   const unpair = useModuleFront((s) => s.UnpairDevice);
   const error = useModuleFront((s) => s.PairingError);
+  const [busyAction, setBusyAction] = useState<"pair" | "unpair" | null>(null);
 
   if (!connected) return null;
   const summary = describeAuth(auth, transport, info ? protocolVersionOf(info) : null);
   const Icon = summary.tone === "ok" ? ShieldCheck : summary.tone === "info" ? ShieldQuestion : ShieldAlert;
   const overUsb = transport === "Serial";
+
+  const runAction = async (kind: "pair" | "unpair", action: () => Promise<void>) => {
+    if (busyAction) return;
+    setBusyAction(kind);
+    try {
+      await action();
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <Card className="border-border/60">
@@ -40,9 +52,15 @@ export function DeviceSecurityCard() {
         <p className="text-sm text-muted-foreground">{summary.detail}</p>
         {overUsb && (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void pair()}>Pair this device</Button>
-            <Button variant="outline" onClick={() => void unpair()}>
-              Clear device key
+            <Button disabled={busyAction !== null} onClick={() => void runAction("pair", pair)}>
+              {busyAction === "pair" ? "Pairing…" : "Pair this device"}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busyAction !== null}
+              onClick={() => void runAction("unpair", unpair)}
+            >
+              {busyAction === "unpair" ? "Clearing…" : "Clear device key"}
             </Button>
           </div>
         )}

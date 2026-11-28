@@ -32,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::core::transport::auth_gate::{process_line, Action};
+use crate::core::transport::auth_gate::{peer_log, process_line, Action};
 use crate::core::transport::device_key::{random_bytes, KeyStore};
 use crate::core::transport::discovery_cache::remember;
 use crate::core::transport::drop_stats::{DropCounters, Stage};
@@ -55,8 +55,106 @@ use pinora_protocol::{
     auth::DeviceSession,
     bluetooth_config::{DEVICE_NAME, MAX_MESSAGE_BYTES, SERVICE_NAME, SPP_WRITE_CHUNK_BYTES},
     framing::{encode_line, EncodeError, Frame, LineFramer, MAX_LINE_BYTES},
-    IncomingCommand, ProtocolMessage,
+    IncomingCommand, LogPriority, ProtocolMessage,
 };
+
+/// Upper bounds on queued outbound SPP frames so telemetry bursts cannot exhaust ESP32 SRAM.
+const MAX_PENDING_FRAMES: usize = 128;
+const MAX_PENDING_BYTES: usize = 32 * 1024;
+
+struct PendingFrame {
+    bytes: Vec<u8>,
+    offset: usize,
+    critical: bool,
+}
+
+#[derive(Default)]
+struct PendingQueue {
+    frames: VecDeque<PendingFrame>,
+    total_bytes: usize,
+}
+
+impl PendingQueue {
+    fn clear(&mut self) {
+        self.frames.clear();
+        self.total_bytes = 0;
+    }
+
+    /// Enqueues `message`. Critical frames (`Auth`, `System`, `Registration`) evict
+    /// queued non-critical telemetry frames instead of being dropped under load.
+    fn enqueue(&mut self, message: &ProtocolMessage, drops: &DropCounters) {
+        let critical = matches!(
+            message,
+            ProtocolMessage::Auth(_)
+                | ProtocolMessage::System(_)
+                | ProtocolMessage::Registration(_)
+        );
+        let frame = match encode_line(message) {
+            Ok(frame) => frame,
+            Err(EncodeError::TooLong(length)) => {
+                log::warn!("Bluetooth protocol message of {length} bytes exceeds the line limit");
+                drops.record(Stage::Link);
+                return;
+            }
+            Err(error) => {
+                log::warn!("Bluetooth serialization failed: {error}");
+                return;
+            }
+        };
+        let frame_len = frame.len();
+        if !critical
+            && (self.frames.len() >= MAX_PENDING_FRAMES
+                || self.total_bytes + frame_len > MAX_PENDING_BYTES)
+        {
+            drops.record(Stage::Link);
+            return;
+        }
+        if critical {
+            while self.frames.len() >= MAX_PENDING_FRAMES
+                || self.total_bytes + frame_len > MAX_PENDING_BYTES
+            {
+                let Some(pos) = self
+                    .frames
+                    .iter()
+                    .rposition(|f| !f.critical && f.offset == 0)
+                else {
+                    break;
+                };
+                if let Some(evicted) = self.frames.remove(pos) {
+                    self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes.len());
+                    drops.record(Stage::Link);
+                }
+            }
+        }
+        self.total_bytes += frame_len;
+        self.frames.push_back(PendingFrame {
+            bytes: frame,
+            offset: 0,
+            critical,
+        });
+    }
+
+    fn write_next(
+        &mut self,
+        spp: &ClassicSpp,
+        handle: u32,
+    ) -> Result<bool, esp_idf_svc::sys::EspError> {
+        let Some(front) = self.frames.front_mut() else {
+            return Ok(false);
+        };
+        let remaining = front.bytes.len() - front.offset;
+        let length = remaining.min(SPP_WRITE_CHUNK_BYTES);
+        let end = front.offset + length;
+        spp.write(handle, &mut front.bytes[front.offset..end])?;
+        front.offset = end;
+        if front.offset >= front.bytes.len() {
+            if let Some(done) = self.frames.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(done.bytes.len());
+            }
+        }
+        Ok(true)
+    }
+}
 
 type ClassicDriver = BtDriver<'static, BtClassic>;
 type ClassicGap = EspGap<'static, BtClassic, Arc<ClassicDriver>>;
@@ -267,11 +365,30 @@ fn run_worker(
     let mut write_pending = false;
     let mut congested = false;
     let mut framer = LineFramer::new(MAX_LINE_BYTES);
-    let mut pending = VecDeque::new();
+    let mut pending = PendingQueue::default();
     let mut system = None;
     let mut registrations = Vec::new();
     let started = Instant::now();
     let mut pairing = PairingWindow::new(PAIRING_WINDOW);
+
+    let reset_connection = |connection: &mut Option<u32>,
+                            write_pending: &mut bool,
+                            congested: &mut bool,
+                            framer: &mut LineFramer,
+                            pending: &mut PendingQueue,
+                            session: &mut DeviceSession,
+                            disconnect_handle: Option<u32>| {
+        let handle = disconnect_handle.or_else(|| connection.take());
+        *connection = None;
+        *write_pending = false;
+        *congested = false;
+        framer.clear();
+        pending.clear();
+        session.reset();
+        if let Some(handle) = handle {
+            let _ = spp.disconnect(handle);
+        }
+    };
 
     loop {
         if pairing.poll_expired(started.elapsed()) {
@@ -287,11 +404,15 @@ fn run_worker(
         }
         if overflow.swap(false, Ordering::Relaxed) {
             // A lost callback may contain frame bytes or write state, so resynchronize by reconnecting.
-            framer.clear();
-            pending.clear();
-            if let Some(handle) = connection.take() {
-                let _ = spp.disconnect(handle);
-            }
+            reset_connection(
+                &mut connection,
+                &mut write_pending,
+                &mut congested,
+                &mut framer,
+                &mut pending,
+                &mut session,
+                None,
+            );
             log::warn!("Bluetooth callback queue overflow; disconnecting to resynchronize");
         }
         let work = match work_rx.recv_timeout(Duration::from_millis(50)) {
@@ -324,7 +445,7 @@ fn run_worker(
                 pending.clear();
                 // Only system and registration messages are replayed; live state is not cached.
                 for message in system.iter().chain(registrations.iter()) {
-                    enqueue(message, &mut pending, &drops);
+                    pending.enqueue(message, &drops);
                 }
                 log::info!("Bluetooth SPP connected");
             }
@@ -348,12 +469,28 @@ fn run_worker(
                                     for action in actions {
                                         match action {
                                             Action::Deliver(command) => {
-                                                if incoming.send(command).is_err() {
-                                                    return;
+                                                // Non-blocking send breaks the AB-BA deadlock with
+                                                // main-loop `emit_reliable` on `Rediscover`.
+                                                match incoming.try_send(command) {
+                                                    Ok(()) => {}
+                                                    Err(mpsc::TrySendError::Full(_)) => {
+                                                        log::warn!("Bluetooth command queue full; dropping command");
+                                                        drops.record(Stage::Link);
+                                                        pending.enqueue(
+                                                            &peer_log(
+                                                                "Command queue full; command dropped",
+                                                                LogPriority::High,
+                                                            ),
+                                                            &drops,
+                                                        );
+                                                    }
+                                                    Err(mpsc::TrySendError::Disconnected(_)) => {
+                                                        return;
+                                                    }
                                                 }
                                             }
                                             Action::Send(message) => {
-                                                enqueue(&message, &mut pending, &drops)
+                                                pending.enqueue(&message, &drops)
                                             }
                                         }
                                     }
@@ -363,11 +500,15 @@ fn run_worker(
                         }
                         Frame::Overflow => {
                             log::warn!("Bluetooth command too long; disconnecting");
-                            framer.clear();
-                            session.reset();
-                            connection = None;
-                            pending.clear();
-                            let _ = spp.disconnect(handle);
+                            reset_connection(
+                                &mut connection,
+                                &mut write_pending,
+                                &mut congested,
+                                &mut framer,
+                                &mut pending,
+                                &mut session,
+                                Some(handle),
+                            );
                             break;
                         }
                     }
@@ -376,9 +517,15 @@ fn run_worker(
             Work::WriteDone(handle, success, is_congested) if connection == Some(handle) => {
                 if !success {
                     log::warn!("Bluetooth SPP write failed; disconnecting");
-                    connection = None;
-                    pending.clear();
-                    let _ = spp.disconnect(handle);
+                    reset_connection(
+                        &mut connection,
+                        &mut write_pending,
+                        &mut congested,
+                        &mut framer,
+                        &mut pending,
+                        &mut session,
+                        Some(handle),
+                    );
                 } else {
                     write_pending = false;
                     congested = is_congested;
@@ -390,7 +537,7 @@ fn run_worker(
             Work::Message(message) => {
                 remember(&message, &mut system, &mut registrations);
                 if connection.is_some() {
-                    enqueue(&message, &mut pending, &drops);
+                    pending.enqueue(&message, &drops);
                 }
             }
             _ => {}
@@ -399,41 +546,25 @@ fn run_worker(
         if let Some(handle) = connection {
             // Keep one SPP write in flight until completion and congestion events allow the next.
             if !write_pending && !congested {
-                if let Some(frame) = pending.front_mut() {
-                    let length = frame.len().min(SPP_WRITE_CHUNK_BYTES);
-                    let mut chunk = frame[..length].to_vec();
-                    match spp.write(handle, &mut chunk) {
-                        Ok(()) => {
-                            write_pending = true; // Wait for WRITE_EVT and congestion clearance.
-                            frame.drain(..length);
-                            if frame.is_empty() {
-                                pending.pop_front();
-                            }
-                        }
-                        Err(error) => {
-                            log::warn!("Bluetooth SPP write rejected: {error}");
-                            connection = None;
-                            pending.clear();
-                            let _ = spp.disconnect(handle);
-                        }
+                match pending.write_next(&spp, handle) {
+                    Ok(true) => {
+                        write_pending = true; // Wait for WRITE_EVT and congestion clearance.
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        log::warn!("Bluetooth SPP write rejected: {error}");
+                        reset_connection(
+                            &mut connection,
+                            &mut write_pending,
+                            &mut congested,
+                            &mut framer,
+                            &mut pending,
+                            &mut session,
+                            Some(handle),
+                        );
                     }
                 }
             }
         }
-    }
-}
-
-fn enqueue(message: &ProtocolMessage, pending: &mut VecDeque<Vec<u8>>, drops: &DropCounters) {
-    if pending.len() >= 128 {
-        drops.record(Stage::Link);
-        return;
-    }
-    match encode_line(message) {
-        Ok(frame) => pending.push_back(frame),
-        Err(EncodeError::TooLong(length)) => {
-            log::warn!("Bluetooth protocol message of {length} bytes exceeds the line limit");
-            drops.record(Stage::Link);
-        }
-        Err(error) => log::warn!("Bluetooth serialization failed: {error}"),
     }
 }

@@ -129,13 +129,7 @@ pub fn render(data: &CardData) -> String {
     match data {
         CardData::Record(payload) => match std::str::from_utf8(payload) {
             Ok(text) => text.to_string(),
-            Err(_) => format!(
-                "hex:{}",
-                payload
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            ),
+            Err(_) => format!("hex:{}", pinora_protocol::auth::to_hex(payload)),
         },
         CardData::LegacyUuid(bytes) => uuid::Uuid::from_bytes(*bytes).to_string(),
     }
@@ -149,7 +143,7 @@ pub struct WriteBuffer(Vec<u8>);
 impl WriteBuffer {
     /// Appends `data`, or leaves the buffer unchanged if the result would not fit.
     pub fn append(&mut self, data: &[u8]) -> Result<(), RecordError> {
-        let total = self.0.len() + data.len();
+        let total = self.0.len().saturating_add(data.len());
         if total > MAX_PAYLOAD {
             return Err(RecordError::TooLong(total));
         }

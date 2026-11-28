@@ -316,6 +316,16 @@ impl DeviceSession {
             Ok(command) if is_provisioning_command(&command) => {
                 Decision::Reject("Key provisioning is accepted only over USB serial".into())
             }
+            Ok(command)
+                if matches!(
+                    command.command,
+                    ModuleCommand::System(
+                        SystemCommand::AuthBegin { .. } | SystemCommand::AuthResponse { .. }
+                    )
+                ) =>
+            {
+                Decision::Reject("Authentication handshake commands must not be sent signed".into())
+            }
             Ok(command) => Decision::Forward(command),
             Err(error) => Decision::Reject(format!("Signed command rejected: {error}")),
         }
@@ -513,7 +523,13 @@ impl ClientSession {
         };
         let signed = serde_json::to_string(command).ok()?;
         let seq = *next_seq;
-        *next_seq = next_seq.checked_add(1)?;
+        let Some(next) = next_seq.checked_add(1) else {
+            self.state = ClientState::Done(AuthStatus::Failed {
+                reason: "command sequence exhausted; reconnect to re-authenticate".into(),
+            });
+            return None;
+        };
+        *next_seq = next;
         Some(SignedCommand {
             seq,
             mac: command_mac(session, seq, &signed),
@@ -527,9 +543,4 @@ fn system_command(command: SystemCommand) -> IncomingCommand {
         id: SYSTEM_COMMAND_ID.to_string(),
         command: ModuleCommand::System(command),
     }
-}
-
-/// Re-exported for callers that build a [`CommandLine`] by hand in tests.
-pub fn plain(command: IncomingCommand) -> CommandLine {
-    CommandLine::Plain(command)
 }

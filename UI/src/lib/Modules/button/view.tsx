@@ -1,23 +1,19 @@
 import { ParentControlledState } from "@/components/ParentControlledState";
 import { Badge } from "@/components/ui/badge";
-import { useEffect, useState } from "react";
 import { CircleDot } from "lucide-react";
 import { type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useModuleFront } from "../../Modulefront";
+import { useActivityFlash } from "@/hooks/use-activity-flash";
 import { ModuleCard } from "@/components/ModuleCard";
 import { ButtonModule } from "./store";
 
-export const ButtonView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-  if (!moduleId) return <div>Waiting for Button {id}...</div>;
-  return <RegisteredButtonView moduleId={moduleId} />;
-};
 export const RegisteredButtonView = ({ moduleId }: { moduleId: string }) => {
   const store = useModuleFront((state) => state.ModuleRegistry[moduleId]);
   if (!store || store.getState().kind !== "Button") return null;
   return <ButtonControls moduleStore={store as StoreApi<ButtonModule>} />;
 };
+
 function ButtonControls({
   moduleStore,
 }: {
@@ -25,22 +21,12 @@ function ButtonControls({
 }) {
   const hasParent = useStore(moduleStore, (s) => s.hasParent);
   const id = useStore(moduleStore, (s) => s.id);
+  const lookUpId = useStore(moduleStore, (s) => s.look_up_id);
   const state = useStore(moduleStore, (s) => s.state);
-  const [active, setActive] = useState(false);
-  useEffect(
-    () =>
-      moduleStore.subscribe((next, previous) => {
-        if (next.state !== previous.state) setActive(true);
-      }),
-    [moduleStore],
-  );
-  useEffect(() => {
-    if (!active) return;
-    const timer = setTimeout(() => setActive(false), 400);
-    return () => clearTimeout(timer);
-  }, [active, state]);
+  const active = useActivityFlash(state.clickCount);
+
   return (
-    <ModuleCard type="Button" id={id}>
+    <ModuleCard type="Button" name={lookUpId} id={id}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="flex items-center justify-between gap-3">

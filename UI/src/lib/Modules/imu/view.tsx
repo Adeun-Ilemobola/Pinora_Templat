@@ -6,11 +6,6 @@ import { useModuleFront } from "../../Modulefront";
 import { ModuleCard } from "@/components/ModuleCard";
 import { ImuModule } from "./store";
 
-export const ImuView = ({ id }: { id: string }) => {
-  const moduleId = useModuleFront((state) => state.LookUpId[id]);
-  if (!moduleId) return <div>Waiting for Imu {id}...</div>;
-  return <RegisteredImuView moduleId={moduleId} />;
-};
 export const RegisteredImuView = ({ moduleId }: { moduleId: string }) => {
   const store = useModuleFront((state) => state.ModuleRegistry[moduleId]);
   if (!store || store.getState().kind !== "Imu") return null;
@@ -19,9 +14,10 @@ export const RegisteredImuView = ({ moduleId }: { moduleId: string }) => {
 function ImuControls({ moduleStore }: { moduleStore: StoreApi<ImuModule> }) {
   const hasParent = useStore(moduleStore, (s) => s.hasParent);
   const id = useStore(moduleStore, (s) => s.id);
+  const lookUpId = useStore(moduleStore, (s) => s.look_up_id);
   const state = useStore(moduleStore, (s) => s.state);
   return (
-    <ModuleCard type="IMU" id={id}>
+    <ModuleCard type="IMU" name={lookUpId} id={id}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
         <div className="flex items-center justify-between gap-3">
