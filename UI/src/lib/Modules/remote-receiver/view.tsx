@@ -59,7 +59,7 @@ function RemoteReceiverControls({
           <Badge variant="outline">Read only</Badge>
         </div>
         <div
-          className={`flex min-h-24 items-center justify-center rounded-xl border border-b-4 px-4 py-5 text-center motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "border-border bg-muted/30"}`}
+          className={`flex min-h-32 items-center justify-center rounded-xl border px-4 py-5 text-center motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "border-border bg-muted/30"}`}
         >
           <span className="break-words font-heading text-2xl font-semibold">
             {state.key
@@ -69,12 +69,12 @@ function RemoteReceiverControls({
         </div>
         <div className="flex items-baseline justify-between">
           <span className="text-sm text-muted-foreground">Received events</span>
-          <span className="font-mono text-2xl tabular-nums">
+          <span className="telemetry-value font-mono text-3xl tabular-nums">
             {state.clickCount}
           </span>
         </div>
         <p className="text-xs text-muted-foreground">
-          Latest received key Â· Physical remote input
+          Latest received key · Physical remote input
         </p>
       </div>
     </ModuleCard>

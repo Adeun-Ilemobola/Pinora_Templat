@@ -28,7 +28,7 @@ export function DeviceSecurityCard() {
   const overUsb = transport === "Serial";
 
   return (
-    <Card>
+    <Card className="border-border/60">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Icon className={`size-4 ${toneClass[summary.tone]}`} />

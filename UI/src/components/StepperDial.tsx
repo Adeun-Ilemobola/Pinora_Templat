@@ -68,7 +68,7 @@ export function StepperDial({
             : `${shown.toFixed(1)} degrees, ${target === null ? "reported position" : "target preview"}`
         }
         tabIndex={disabled ? -1 : 0}
-        className={`relative mx-auto aspect-square w-full max-w-60 touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-card ${disabled ? "opacity-60" : "cursor-grab active:cursor-grabbing"}`}
+        className={`relative mx-auto aspect-square w-full max-w-60 touch-none select-none rounded-full bg-muted/20 shadow-[inset_0_0_30px_var(--muted)] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-card ${disabled ? "opacity-60" : "cursor-grab active:cursor-grabbing"}`}
         onPointerDown={(event) => {
           if (
             disabled ||
@@ -214,7 +214,7 @@ export function StepperDial({
           <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
             Reported position
           </span>
-          <span className="font-heading text-3xl font-semibold tabular-nums">
+          <span className="text-foreground font-heading text-3xl font-light tabular-nums">
             {reportedAngle === null
               ? "—"
               : `${normalizeAngle(reportedAngle).toFixed(1)}°`}

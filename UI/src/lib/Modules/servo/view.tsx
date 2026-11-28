@@ -32,13 +32,13 @@ function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
     <ModuleCard type="Servo" id={servoId}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
-        <div>
+        <div className="telemetry-panel">
           <p className="text-xs uppercase tracking-widest text-muted-foreground">
             Reported angle
           </p>
-          <p className="mt-2 font-heading text-4xl font-semibold tabular-nums">
+          <p className="telemetry-value mt-2 break-words font-heading text-4xl font-light tabular-nums">
             {state.Angle === null ? "Not reported" : state.Angle.toFixed(1)}
-            <span className="ml-1 text-xl text-muted-foreground">Â°</span>
+            <span className="ml-1 text-xl text-muted-foreground">°</span>
           </p>
         </div>
         <PivotSlider
@@ -52,18 +52,18 @@ function ServoControls({ servo }: { servo: StoreApi<ServoModule> }) {
             if (!servo.getState().hasParent) setAngle(angle);
           }}
           disabled={hasParent || !connected}
-          formatValue={(value) => `${value}Â°`}
+          formatValue={(value) => `${value}°`}
           showValue
         />
         <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
-          <span>-90Â°</span>
-          <span>0Â° Â· Center</span>
-          <span>+90Â°</span>
+          <span>-90°</span>
+          <span>0° · Center</span>
+          <span>+90°</span>
         </div>
         <p className="text-xs text-muted-foreground">
           {connected
             ? "Angle updates when the device reports."
-            : "Disconnected Â· Showing last reported angle"}
+            : "Disconnected · Showing last reported angle"}
         </p>
       </div>
     </ModuleCard>

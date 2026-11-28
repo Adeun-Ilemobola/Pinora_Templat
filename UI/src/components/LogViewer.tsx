@@ -53,7 +53,7 @@ const LogRow = memo(function LogRow({
     <Collapsible.Root
       open={expanded}
       onOpenChange={setExpanded}
-      className="border-b px-4 py-3 text-xs"
+      className="border-b px-4 py-3 text-xs transition-colors hover:bg-muted/30"
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-muted-foreground">#{index + 1}</span>
@@ -148,12 +148,12 @@ export function LogViewer() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b">
         <CardTitle>Incoming protocol traffic</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-muted/25 p-4">
+          <div className="min-w-36 flex-1 space-y-1.5">
             <label
               id="log-category-label"
               className="text-xs text-muted-foreground"
@@ -171,7 +171,7 @@ export function LogViewer() {
                 })
               }
             >
-              <SelectTrigger aria-labelledby="log-category-label">
+              <SelectTrigger className="w-full" aria-labelledby="log-category-label">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -183,7 +183,7 @@ export function LogViewer() {
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1">
+          <div className="min-w-36 flex-1 space-y-1.5">
             <label
               id="log-priority-label"
               className="text-xs text-muted-foreground"
@@ -201,7 +201,7 @@ export function LogViewer() {
                 })
               }
             >
-              <SelectTrigger aria-labelledby="log-priority-label">
+              <SelectTrigger className="w-full" aria-labelledby="log-priority-label">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -213,7 +213,7 @@ export function LogViewer() {
               </SelectContent>
             </Select>
           </div>
-          <div className="min-w-48 flex-1 space-y-1">
+          <div className="min-w-0 basis-48 flex-1 space-y-1.5">
             <label
               htmlFor="log-search"
               className="text-xs text-muted-foreground"

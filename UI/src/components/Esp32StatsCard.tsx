@@ -1,4 +1,5 @@
 import { Cpu, TriangleAlert } from "lucide-react";
+import { WorkspaceEmptyState } from "@/components/WorkspaceEmptyState";
 import { useModuleFront } from "@/lib/Modulefront";
 import {
   Card,
@@ -27,7 +28,7 @@ export function Esp32StatsCard() {
     <Card className="h-full min-h-72">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Cpu className="size-4" />
+          <Cpu className="size-4 text-muted-foreground" />
           ESP32 statistics
         </CardTitle>
         <CardDescription>
@@ -38,9 +39,7 @@ export function Esp32StatsCard() {
       </CardHeader>
       <CardContent className="flex flex-1 flex-col justify-center">
         {!connected ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">
-            Connect to an ESP32 to view system statistics.
-          </p>
+          <WorkspaceEmptyState icon={Cpu} title="System standing by" description="Connect to an ESP32 to view memory, firmware, and system statistics." />
         ) : !info ? (
           <div role="status" className="space-y-4">
             <p className="text-sm text-muted-foreground">
@@ -68,11 +67,11 @@ export function Esp32StatsCard() {
                 each is shown.
               </p>
             )}
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+            <dl className="grid grid-cols-2 gap-3">
               {fields.map(([key, label]) => (
-                <div key={key} className="min-w-0">
+                <div key={key} className="sensor-tile min-w-0">
                   <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="mt-1 break-words font-mono text-sm font-medium">
+                  <dd className="mt-1 break-words font-mono text-base font-medium">
                     {info[key]}
                   </dd>
                 </div>

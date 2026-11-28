@@ -39,10 +39,10 @@ function LedControls({ led }: { led: StoreApi<LedModule> }) {
     <ModuleCard type="LED" id={ledId}>
       <div className="space-y-5">
         {hasParent && <ParentControlledState />}
-        <div className="flex items-center justify-between">
+        <div className="telemetry-panel flex items-center justify-between">
           <div>
             <p className="text-xs text-muted-foreground">Reported brightness</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
+            <p className="telemetry-value mt-2 font-heading text-4xl font-light tabular-nums">
               {value ?? "—"}
               {value !== null && (
                 <span className="ml-1 text-sm text-muted-foreground">%</span>
@@ -74,6 +74,7 @@ function LedControls({ led }: { led: StoreApi<LedModule> }) {
           />
         </div>
         <Button
+          className="w-full"
           variant="outline"
           disabled={hasParent || !connected}
           onClick={() => {

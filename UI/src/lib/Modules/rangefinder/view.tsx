@@ -86,13 +86,13 @@ function RangefinderControls({
               : "Not reported"}
           </Badge>
         </div>
-        <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-heading text-5xl font-semibold tracking-tight tabular-nums">
+        <div className="telemetry-panel flex flex-wrap items-baseline gap-2">
+          <span className="telemetry-value font-heading text-5xl font-light tracking-tight tabular-nums">
             {state.Range?.millimeters ?? "—"}
           </span>
           <span className="text-lg text-muted-foreground">mm</span>
         </div>
-        <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border bg-muted/30 p-4">
           <div>
             <p className="text-xs text-muted-foreground">Reported budget</p>
             <p className="mt-1 font-mono text-sm">

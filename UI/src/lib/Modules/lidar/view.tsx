@@ -2,6 +2,7 @@ import { type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModuleFront } from "../../Modulefront";
+import { WorkspaceHeading } from "@/components/WorkspaceHeading";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -127,18 +128,12 @@ function LidarControls({
 
   return (
     <main className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">LiDAR</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Scan coverage, inspect range samples, and configure the region of
-            interest.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <WorkspaceHeading eyebrow="Spatial workspace" title="LiDAR" description="Scan coverage, inspect range samples, and configure the region of interest." />
         <Badge variant="outline">
-          {connected ? "Connected" : "Disconnected"} Â· {module.id}
+          {connected ? "Connected" : "Disconnected"} · {module.id}
         </Badge>
-      </header>
+      </div>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)]">
         <PlayGround
           points={module.state.PointMap.map}
@@ -152,7 +147,7 @@ function LidarControls({
         <div className="grid gap-4">
           <RoiConfig id={module.id} roi={localRoi} onChange={updateRoi} />
           <Card>
-            <CardHeader>
+            <CardHeader className="border-b">
               <CardTitle>Scan controls</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -161,7 +156,7 @@ function LidarControls({
                   {module.state.ScanState.state}
                 </Badge>
                 <span className="text-xs text-muted-foreground">
-                  {module.state.ScanState.scan_time.toFixed(1)} s Â·{" "}
+                  {module.state.ScanState.scan_time.toFixed(1)} s ·{" "}
                   {module.state.PointMap.map.length.toLocaleString()} samples
                 </span>
               </div>
@@ -205,7 +200,7 @@ function LidarControls({
               </div>
               <Field>
                 <FieldLabel htmlFor={`${module.id}-step`}>
-                  Scan step Â· degrees
+                  Scan step · degrees
                 </FieldLabel>
                 <Input
                   id={`${module.id}-step`}
@@ -253,7 +248,7 @@ function LidarControls({
               )}
               {!connected && (
                 <p className="text-xs text-muted-foreground">
-                  Disconnected Â· Last reported readings
+                  Disconnected · Last reported readings
                 </p>
               )}
             </CardContent>
@@ -261,7 +256,7 @@ function LidarControls({
         </div>
       </div>
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b">
           <CardTitle>Motor angles</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-6 sm:grid-cols-2">
@@ -314,7 +309,7 @@ function MotorAngleConfig({
       disabled={disabled}
       onValueChange={onChange}
       showValue
-      formatValue={(v) => `${v}Â°`}
+      formatValue={(v) => `${v}°`}
     />
   );
 }
@@ -328,7 +323,7 @@ function RangeTelemetry({ store }: { store: StoreApi<RangefinderModule> }) {
           ? "Ranging"
           : "Stopped"
         : "Not reported"}{" "}
-      Â· Last separate reading:{" "}
+      · Last separate reading:{" "}
       {state.Range ? `${state.Range.millimeters} mm` : "Not reported"}
     </p>
   );
@@ -344,8 +339,8 @@ function RoiConfig({
 }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>ROI Â· pivot degrees</CardTitle>
+      <CardHeader className="border-b">
+        <CardTitle>ROI · pivot degrees</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {(["min", "max"] as const).map((bound) => (
@@ -379,12 +374,12 @@ function RoiConfig({
           </div>
         ))}
         <p className="text-xs text-muted-foreground">
-          âˆ’90Â° to +90Â° on both axes. Canvas selection and these fields share one
+          −90° to +90° on both axes. Canvas selection and these fields share one
           draft.
         </p>
         {!validRoi(roi) && (
           <p role="status" className="text-xs text-muted-foreground">
-            Enter whole pivot angles with minimum â‰¤ maximum on each axis.
+            Enter whole pivot angles with minimum ≤ maximum on each axis.
           </p>
         )}
       </CardContent>
@@ -503,16 +498,16 @@ export function PlayGround({
   };
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b">
         <CardTitle>Scan map</CardTitle>
         <p className="text-xs text-muted-foreground">
           {roiMode
             ? anchor
-              ? "Select the second corner Â· Escape cancels"
+              ? "Select the second corner · Escape cancels"
               : "Select the first ROI corner"
             : disabled
-              ? "Hover to inspect Â· Movement unavailable"
-              : "Click to move Â· Arrow keys navigate, Enter selects"}
+              ? "Hover to inspect · Movement unavailable"
+              : "Click to move · Arrow keys navigate, Enter selects"}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -524,7 +519,7 @@ export function PlayGround({
             tabIndex={0}
             role="img"
             aria-label="LiDAR angular grid. Arrow keys navigate cells; Enter selects a corner in ROI mode or moves the LiDAR. Escape cancels selection."
-            className="block aspect-square h-auto w-full rounded-sm bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="block aspect-square h-auto w-full rounded-xl border border-border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onPointerMove={(event) => {
               const pointerGrid = pointerToGrid(
                 event.clientX,
@@ -580,9 +575,9 @@ export function PlayGround({
         >
           {hoveredCell ? (
             <>
-              Grid / canvas angle ({hoveredCell.gridPoint.x}Â°,{" "}
-              {hoveredCell.gridPoint.y}Â°) Â· Pivot ({hoveredCell.pivotPoint.x}Â°,{" "}
-              {hoveredCell.pivotPoint.y}Â°) Â· Range{" "}
+              Grid / canvas angle ({hoveredCell.gridPoint.x}°,{" "}
+              {hoveredCell.gridPoint.y}°) · Pivot ({hoveredCell.pivotPoint.x}°,{" "}
+              {hoveredCell.pivotPoint.y}°) · Range{" "}
               {ranges[hoveredCell.index] === undefined
                 ? "No data"
                 : `${ranges[hoveredCell.index]} mm`}
@@ -606,9 +601,9 @@ export function PlayGround({
           ))}
         </div>
         <div className="flex justify-between text-xs text-muted-foreground">
-          <span>Near Â· 0 mm</span>
-          <span>{GapBetweenColors} mm bands Â· ROI overrides range</span>
-          <span>Far Â· {MaxRange} mm</span>
+          <span>Near · 0 mm</span>
+          <span>{GapBetweenColors} mm bands · ROI overrides range</span>
+          <span>Far · {MaxRange} mm</span>
         </div>
       </CardContent>
     </Card>

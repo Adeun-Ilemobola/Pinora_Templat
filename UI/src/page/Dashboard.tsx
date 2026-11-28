@@ -11,6 +11,10 @@ import { RegisteredRemoteReceiverView } from "@/lib/Modules/remote-receiver";
 import { RegisteredRfidView } from "@/lib/Modules/rfid";
 import { RegisteredServoView } from "@/lib/Modules/servo";
 import { RegisteredStepperView } from "@/lib/Modules/stepper";
+import { Cable, CircuitBoard } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { WorkspaceHeading } from "@/components/WorkspaceHeading";
+import { WorkspaceEmptyState } from "@/components/WorkspaceEmptyState";
 
 export default function Dashboard() {
   const registry = useModuleFront((state) => state.ModuleRegistry);
@@ -28,29 +32,32 @@ export default function Dashboard() {
 
   return (
     <>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Device connection, system health, and module controls.
-        </p>
-      </div>
-      <div className="grid items-stretch gap-6 lg:grid-cols-2">
+      <WorkspaceHeading eyebrow="Control center" title="Dashboard" description="A clear view of your hardware. Connect, monitor, and control.">
+        <Badge variant="outline" className="gap-2 bg-card px-3 py-1.5">
+          <span className={`size-1.5 rounded-full ${connected ? "bg-success" : "bg-muted-foreground"}`} />
+          {connected ? "Device connected" : "No device connected"}
+        </Badge>
+      </WorkspaceHeading>
+      <div className="grid items-stretch gap-5 lg:grid-cols-2">
         <TransportForm />
         <Esp32StatsCard />
       </div>
       <DeviceSecurityCard />
       <section className="space-y-4" aria-labelledby="modules-heading">
-        <div className="flex items-center justify-between">
-          <h2 id="modules-heading" className="text-lg font-semibold">
-            Modules
-          </h2>
-          <span className="text-xs text-muted-foreground">
-            {connected ? moduleCount : 0} modules available
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div>
+            <h2 id="modules-heading" className="flex items-center gap-2.5 font-heading text-xl font-normal">
+              Modules <Badge variant="secondary">{connected ? moduleCount : 0}</Badge>
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">Dedicated controls for every registered module.</p>
+          </div>
+          <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-muted-foreground">
+            <CircuitBoard className="size-3.5" /> Device registry
           </span>
         </div>
         {connected && moduleCount ? (
           <>
-            <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+            <div className="grid items-start gap-5 md:grid-cols-2 2xl:grid-cols-3">
               {otherModules.map(([id, store]) => {
                 switch (store.getState().kind) {
                   case "Button":
@@ -77,11 +84,11 @@ export default function Dashboard() {
             </div>
           </>
         ) : (
-          <Card>
-            <CardContent className="py-5 text-sm text-muted-foreground">
-              {connected
-                ? "Waiting for  module registration."
-                : "Connect a device to access  modules."}
+          <Card className="border-dashed">
+            <CardContent>
+              <WorkspaceEmptyState icon={connected ? CircuitBoard : Cable}
+                title={connected ? "Discovering your modules" : "Your workspace starts here"}
+                description={connected ? "Waiting for module registration from your device." : "Connect a device above. Its registered modules and controls will appear here."} />
             </CardContent>
           </Card>
         )}

@@ -99,15 +99,15 @@ function StepperControls({
           }
           onCommit={commit}
         />
-        <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3">
+        <dl className="grid grid-cols-2 gap-3 rounded-xl border bg-muted/30 p-4">
           <div className="min-w-0">
             <dt className="text-xs text-muted-foreground">
               Reported total angle
             </dt>
             <dd className="mt-1 break-all font-mono text-sm">
               {reportedAngle === null
-                ? "â€”"
-                : `${reportedAngle.toLocaleString(undefined, { maximumFractionDigits: 1 })}Â°`}
+                ? "—"
+                : `${reportedAngle.toLocaleString(undefined, { maximumFractionDigits: 1 })}°`}
             </dd>
           </div>
           <div className="min-w-0">
@@ -116,7 +116,7 @@ function StepperControls({
             </dt>
             <dd className="mt-1 break-all font-mono text-sm">
               {reportedAngle === null
-                ? "â€”"
+                ? "—"
                 : (reportedAngle / 360).toLocaleString(undefined, {
                     maximumFractionDigits: 3,
                   })}
@@ -126,7 +126,7 @@ function StepperControls({
         <Field>
           <FieldLabel htmlFor={`${id}-target`}>
             Target angle{" "}
-            <span className="text-muted-foreground">Â· total degrees</span>
+            <span className="text-muted-foreground">· total degrees</span>
           </FieldLabel>
           <div className="flex gap-2">
             <Input
@@ -160,7 +160,7 @@ function StepperControls({
             commit(0);
           }}
         >
-          Move to 0Â°
+          Move to 0°
         </Button>
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -169,12 +169,12 @@ function StepperControls({
           <div className="mt-4 space-y-4">
             <Field>
               <FieldLabel htmlFor={`${id}-pivot-minimum`}>
-                Pivot minimum Â· Â°
+                Pivot minimum · °
               </FieldLabel>
               <p className="text-xs text-muted-foreground">
                 Reported:{" "}
                 {state.GetPivotMin
-                  ? `${state.GetPivotMin.pivot_min}Â°`
+                  ? `${state.GetPivotMin.pivot_min}°`
                   : "Not reported"}
               </p>
               <div className="flex gap-2">
@@ -206,12 +206,12 @@ function StepperControls({
             </Field>
             <Field>
               <FieldLabel htmlFor={`${id}-pivot-maximum`}>
-                Pivot maximum Â· Â°
+                Pivot maximum · °
               </FieldLabel>
               <p className="text-xs text-muted-foreground">
                 Reported:{" "}
                 {state.GetPivotMax
-                  ? `${state.GetPivotMax.pivot_max}Â°`
+                  ? `${state.GetPivotMax.pivot_max}°`
                   : "Not reported"}
               </p>
               <div className="flex gap-2">
@@ -320,7 +320,7 @@ function StepperControls({
         </details>
         {!connected && (
           <p className="text-xs text-muted-foreground">
-            Disconnected Â· Showing last reported values
+            Disconnected · Showing last reported values
           </p>
         )}
         {sent && (

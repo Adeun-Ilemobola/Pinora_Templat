@@ -46,9 +46,9 @@ function ImuControls({ moduleStore }: { moduleStore: StoreApi<ImuModule> }) {
               {(["x", "y", "z"] as const).map((axis) => (
                 <div
                   key={axis}
-                  className="min-w-0 rounded-md bg-muted/40 p-2.5"
+                  className="sensor-tile min-w-0"
                 >
-                  <dt className="text-xs uppercase text-muted-foreground">
+                  <dt className="text-xs font-medium uppercase text-primary">
                     {axis}
                   </dt>
                   <dd className="mt-1 break-all font-mono text-base tabular-nums">

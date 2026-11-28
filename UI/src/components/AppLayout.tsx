@@ -6,6 +6,8 @@ import {
   Sidebar,
   SidebarContent,
   SidebarGroup,
+  SidebarGroupLabel,
+  SidebarFooter,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -19,12 +21,14 @@ import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useModuleFront } from "@/lib/Modulefront";
 
 /** Persistent desktop shell; route content owns its own hardware subscriptions. */
 export function AppLayout() {
   const dashboardActive = !!useMatch("/");
   const lidarActive = !!useMatch("/lidar");
   const logsActive = !!useMatch("/logs");
+  const connectionStatus = useModuleFront((state) => state.PortStat);
 
   const {
     theme,
@@ -34,20 +38,23 @@ export function AppLayout() {
   return (
     <TooltipProvider>
       <SidebarProvider>
-        <Sidebar collapsible="icon">
-          <SidebarHeader className="border-b border-sidebar-border py-5">
+        <Sidebar collapsible="icon" className="workspace-sidebar">
+          <SidebarHeader className="px-3 py-6">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton size="lg" render={<NavLink to="/" />}>
-                  <CircuitBoard className="size-5" />
-                  <span className="text-lg font-semibold tracking-tight">Pinora
-                                      </span>
+                  <CircuitBoard className="size-7 text-foreground" strokeWidth={1.5} />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-heading text-xl font-medium tracking-tight">Pinora<span className="text-primary">.</span></span>
+                    <span className="text-[9px] font-medium uppercase tracking-[0.2em] text-muted-foreground">Device workspace</span>
+                  </span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarHeader>
           <SidebarContent>
-            <SidebarGroup>
+            <SidebarGroup className="px-3 py-5">
+              <SidebarGroupLabel className="mb-2 text-[9px] uppercase tracking-[0.18em]">Workspace</SidebarGroupLabel>
               <SidebarMenu>
                 <SidebarMenuItem>
                   <SidebarMenuButton isActive={dashboardActive} tooltip="Dashboard" render={<NavLink to="/" end />}>
@@ -78,15 +85,25 @@ export function AppLayout() {
               </SidebarMenu>
             </SidebarGroup>
           </SidebarContent>
+          <SidebarFooter className="p-4 group-data-[collapsible=icon]:hidden">
+            <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/50 p-3">
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <span className={`size-1.5 rounded-full ${connectionStatus === "Connected" ? "bg-success" : "bg-muted-foreground"}`} />
+                {connectionStatus}
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">Your hardware. One workspace.</p>
+            </div>
+          </SidebarFooter>
         </Sidebar>
         <SidebarInset className="min-w-0">
-          <header className="flex h-16 shrink-0 items-center gap-3 border-b px-4 md:px-6">
+          <header className="flex h-16 shrink-0 items-center gap-3 border-b border-border/40 bg-background/70 px-4 md:px-8">
             <SidebarTrigger />
-            <Separator orientation="vertical" className="h-4" />
-            <span className="text-sm text-muted-foreground">Control workspace
-                          </span>
+            <Separator orientation="vertical" className="h-4 self-center!" />
+            <span className="hidden text-xs text-muted-foreground sm:inline">Workspace</span>
+            <span className="hidden text-xs text-muted-foreground/50 sm:inline">/</span>
+            <span className="text-xs font-medium">{lidarActive ? "LiDAR" : logsActive ? "Logs" : "Overview"}</span>
             <Button
-              className="ml-auto"
+              className="ml-auto rounded-full border border-border bg-card"
               variant="ghost"
               size="icon"
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -94,7 +111,7 @@ export function AppLayout() {
               {theme === "dark" ? <Sun /> : <Moon />}
             </Button>
           </header>
-          <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-6 lg:p-8">
+          <div className="mx-auto w-full max-w-[1600px] space-y-7 p-4 md:p-6 lg:p-8 xl:p-10">
             <Outlet />
           </div>
         </SidebarInset>

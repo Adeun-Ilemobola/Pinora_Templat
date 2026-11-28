@@ -89,13 +89,13 @@ export function TransportForm() {
     }
   }
   return (
-    <Card className="h-full">
+    <Card className="surface-highlight h-full">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Cable className="size-4" />
+          <Cable className="size-4 text-muted-foreground" />
           Transport
         </CardTitle>
-        <CardDescription>Connect by USB serial, paired Bluetooth SPP, or Wi-Fi.</CardDescription>
+        <CardDescription>USB serial, paired Bluetooth SPP, or Wi-Fi.</CardDescription>
         <CardAction>
           <Badge variant={connected ? "secondary" : "outline"}>{displayStatus}</Badge>
         </CardAction>
@@ -236,6 +236,7 @@ export function TransportForm() {
           disabled={busy || (mode === "Serial" && !connected && (!name || !ports.includes(name))) ||
             (mode === "Bluetooth" && !connected && (!name || !bluetoothPorts.includes(name))) ||
             (mode === "Wi-Fi" && !connected && !validWifiPort)}
+          className="w-full"
           onClick={changeConnection}
         >
           {busy ? "Please wait…" : connected ? mode === "Wi-Fi" ? "Stop Listener" : "Disconnect" : mode === "Wi-Fi" ? "Start Listener" : "Connect"}

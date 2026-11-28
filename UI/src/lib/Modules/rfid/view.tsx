@@ -85,18 +85,18 @@ function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
           </Badge>
         </div>
         <div
-          className={`rounded-xl border p-4 motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "bg-muted/30"}`}
+          className={`rounded-xl border border-dashed p-5 motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "bg-muted/30"}`}
         >
           <ScanLine
             aria-hidden="true"
-            className="mb-3 size-5 text-muted-foreground"
+            className="mb-3 size-6 text-primary"
           />
           <p className="break-all font-mono text-xl font-medium leading-relaxed">
             {state.GetCard?.card_uid || "No tag received"}
           </p>
           <p className="mt-2 text-xs text-muted-foreground">
             {state.GetCard
-              ? "Last received UID Â· Presence is not reported"
+              ? "Last received UID · Presence is not reported"
               : "Present a tag to the reader"}
           </p>
         </div>
@@ -160,7 +160,7 @@ function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
             aria-describedby={`${id}-payload-help`}
           />
           <FieldDescription id={`${id}-payload-help`}>
-            Decimal bytes (0â€“255), separated by spaces or commas. Queued for
+            Decimal bytes (0–255), separated by spaces or commas. Queued for
             writing when a tag is presented.
           </FieldDescription>
           <Button
@@ -173,7 +173,7 @@ function RfidControls({ moduleStore }: { moduleStore: StoreApi<RfidModule> }) {
         </Field>
         {!connected && (
           <p className="text-xs text-muted-foreground">
-            Disconnected Â· Showing last reported values
+            Disconnected · Showing last reported values
           </p>
         )}
         {sent && (

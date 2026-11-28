@@ -50,7 +50,7 @@ function ButtonControls({
           <Badge variant="outline">Read only</Badge>
         </div>
         <div
-          className={`flex items-center gap-4 rounded-lg border p-4 motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "bg-muted/30"}`}
+          className={`flex items-center gap-4 rounded-xl border p-5 motion-safe:transition-colors ${active ? "border-primary/50 bg-primary/10" : "bg-muted/30"}`}
         >
           <div
             aria-hidden="true"
@@ -69,7 +69,7 @@ function ButtonControls({
         </div>
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-sm text-muted-foreground">Observed events</span>
-          <span className="font-mono text-2xl tabular-nums">
+          <span className="telemetry-value font-mono text-3xl tabular-nums">
             {state.clickCount}
           </span>
         </div>
