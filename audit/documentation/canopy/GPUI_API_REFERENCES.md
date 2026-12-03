@@ -3,20 +3,23 @@
 - **Operation ID**: `CANOPY-2026-12-03`
 - **Verified Date**: `2026-12-03`
 - **Host Toolchain**: `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1 (5f94df478 2026-08-27)`, target `x86_64-pc-windows-msvc`
-- **Primary Framework Dependency**: `gpui-kit = "0.12.0"` (Apache-2.0)
+- **Primary Framework Dependency**: `gpui-kit = "0.11.0"` (Apache-2.0) — *selected after Phase 1 compile verification; see MSRV note below*
 
 ## 1. Verified Dependency Graph & Crate Versions
 
-Inspected directly from Cargo registry (`cargo search gpui-kit`, `cargo info gpui-kit`, and extracted crate manifests in `%USERPROFILE%\.cargo\registry\cache\index.crates.io-1949cf8c6b5b557f\`):
+Inspected directly from Cargo registry (`cargo search gpui-kit`, `cargo info gpui-kit@0.11.0`, `UI_GPUI/Cargo.lock`, and extracted crate manifests in `%USERPROFILE%\.cargo\registry\cache\index.crates.io-1949cf8c6b5b557f\`):
+
+> **Phase 1 Verified MSRV Finding (`gpui-kit 0.12.0` vs `0.11.0` on `rustc 1.99.1`)**:
+> A live Phase 1 compile check of `gpui-kit 0.12.0` (`gpui-pre-macros 0.3.15` and `gpui-fast-macros 0.1.20`) failed with `error[E0658]: use of unstable library feature trim_prefix_suffix` (`src/derive_inspector_reflection.rs:169`) because `str::trim_prefix` was stabilized after `rustc 1.99.1`. Switching to `gpui-kit = "0.11.0"` (`gpui-pre =0.3.14`, `gpui-pre-macros =0.3.14`) compiles cleanly on the host's `rustc 1.99.1` with zero warnings and exposes the exact same unified `gpui-kit` facade, component suite, assets, `Theme::update`, and `#[gpui_kit::test]` headless harness.
 
 | Crate | Verified Version | Role & Source |
 |---|---|---|
-| `gpui-kit` | `0.12.0` | Single unified umbrella dependency (re-exports GPUI, GPUI Base, GPUI Component, GPUI Kit Assets). Homepage: https://gpui-kit.com, Repo: https://github.com/longbridge/gpui-kit |
-| `gpui-pre` (aliased as `gpui`) | `=0.3.15` | Underlying GPUI engine pinned by `gpui-kit 0.12.0` (`default` feature `gpui-pre`). **Do not add a separate `gpui` dependency** — import via `gpui_kit::*` to guarantee zero version mismatch. |
-| `gpui-pre-platform` | `=0.3.15` | Native desktop platform layer (Windows DirectX/DirectWrite/Win32 backend) via `gpui_kit::application()`. |
-| `gpui-base` | `0.12.0` | `Root` wrapper, focus trap, scrollbars, animations, test support (`gpui_kit::base`). |
-| `gpui-component` | `0.12.0` | Styled component library (60+ components + `Theme`/`ThemeColor`/`ThemeRegistry`, `gpui_kit::component`). |
-| `gpui-kit-assets` | `0.12.0` | Embedded SVG icon catalog (complete Lucide icon set via `gpui_kit::assets::Assets` and `gpui_kit::assets::IconName`). |
+| `gpui-kit` | `0.11.0` | Single unified umbrella dependency (re-exports GPUI, GPUI Base, GPUI Component, GPUI Kit Assets). Homepage: https://gpui-kit.com, Repo: https://github.com/longbridge/gpui-kit |
+| `gpui-pre` (aliased as `gpui`) | `=0.3.14` | Underlying GPUI engine pinned by `gpui-kit 0.11.0`. **Do not add a separate `gpui` dependency** — import via `gpui_kit::*` to guarantee zero version mismatch. |
+| `gpui-pre-platform` / `gpui-pre-windows` | `=0.3.14` | Native desktop platform layer (Windows DirectX/DirectWrite/Win32 backend) via `gpui_kit::application()`. |
+| `gpui-base` | `0.11.0` | `Root` wrapper, focus trap, scrollbars, `SliderState`/`SliderEvent::{Change, Release}`, `VirtualList`, animations, test support (`gpui_kit::base`). |
+| `gpui-component` | `0.11.0` | Styled component library (60+ components + `Theme`/`ThemeColor`/`ThemeRegistry`, `gpui_kit::component`). |
+| `gpui-kit-assets` | `0.11.0` | Embedded SVG icon catalog (complete Lucide icon set via `gpui_kit::assets::Assets` and `gpui_kit::assets::IconName`). |
 
 ### Critical Dependency Rules
 1. Depend ONLY on `gpui-kit = "0.12.0"` (never separately pin `gpui = "0.2.2"` or a conflicting fork).

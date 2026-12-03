@@ -20,8 +20,8 @@ All commits in Operation CANOPY use explicit file-path `git add` and verify `git
 
 | Phase | Target Commit Subject | Commit SHA | Push Status (`origin/feature/ui-gpui-migration`) | Verification Evidence |
 |---|---|---|---|---|
-| **CANOPY 0** | `docs(gpui): CANOPY phase 0 audit, design, and migration plan` | *(pending commit)* | *(pending push)* | Phase 0 baseline tests + full audit records |
-| **CANOPY 1** | `feat(gpui): CANOPY phase 1 scaffold native UI_GPUI foundation` | Pending | Pending | Pending |
+| **CANOPY 0** | `docs(gpui): CANOPY phase 0 audit, design, and migration plan` | `8276f2dc2e7eb50cd4d4e96bccc1fd8d196f91f3` | **Pushed & verified** (`refs/heads/feature/ui-gpui-migration`) | Phase 0 baseline tests + full audit records |
+| **CANOPY 1** | `feat(gpui): CANOPY phase 1 scaffold native UI_GPUI foundation` | *(pending commit)* | *(pending push)* | `fmt`, `test --locked` (2/2), `clippy -- -D warnings`, Direct3D 11.1 Windows launch smoke (exit 0) |
 | **CANOPY 2** | `feat(gpui): CANOPY phase 2 app shell, navigation, multi-theme, and settings` | Pending | Pending | Pending |
 | **CANOPY 3** | `feat(gpui): CANOPY phase 3 protocol integration, session state, and transports` | Pending | Pending | Pending |
 | **CANOPY 4** | `feat(gpui): CANOPY phase 4 migrate dashboard, module controls, and logs` | Pending | Pending | Pending |

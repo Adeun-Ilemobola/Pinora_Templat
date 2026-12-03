@@ -18,7 +18,7 @@
 
 | Phase | Required Verification Gates | Status |
 |---|---|---|
-| CANOPY 1 | `cargo fmt --check`, `cargo check --all-targets`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, headless `#[gpui_kit::test]` window smoke, Windows native launch smoke | Pending |
+| CANOPY 1 | `cargo fmt --check` (0), `cargo test --locked` (2/2 incl. `#[gpui_kit::test]` headless window), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings), Windows Direct3D 11.1 launch smoke (`PINORA_SMOKE_EXIT_MS=1500`, exit 0) | **PASSED (2026-12-03)** |
 | CANOPY 2 | Multi-theme palette token tests (5 palettes × Light/Dark), settings persistence/corrupt fallback tests, headless GPUI shell/nav/sidebar/theme switch tests | Pending |
 | CANOPY 3 | 120 golden wire fixture compatibility tests, mutual HMAC auth tests, framing overflow/partial/malformed tests, Wi-Fi loopback TCP tests, BT port cache tests, key persistence/rollback/import tests, 100k log rollover test, stale-session cancellation test | Pending |
 | CANOPY 4 | All 8 Dashboard module reducer/command/validation tests, `PivotSlider`/`StepperDial` math tests, `can_send_commands`/`describe_auth` tests, headless GPUI workflow tests against `MockTransport` | Pending |

@@ -9,8 +9,8 @@
   - `M Firmware_Templates/src/core/transport/bluetooth.rs`
   - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
-- **Last Completed Parent Phase**: **CANOPY 0** (Discovery, Design, and Migration Plan — Gate Passed)
-- **Exact Next Work Item**: **CANOPY 1** — Scaffold standalone `UI_GPUI/` crate linking `gpui-kit = "0.12.0"` and `pinora-protocol = { path = "../protocol", features = ["auth"] }`, lock `UI_GPUI/Cargo.lock`, copy icon asset, pass `cargo fmt/check/test/clippy`, headless `#[gpui_kit::test]` smoke test, and Windows launch check, then commit & push Phase 1 checkpoint.
+- **Last Completed Parent Phase**: **CANOPY 1** (Native Foundation & Verified GPUI Kit Bootstrap — Gate Passed)
+- **Exact Next Work Item**: **CANOPY 2** — Implement full `AppShell` (collapsible GPUI Kit `Sidebar`, header, status bar, 4 routes, keyboard shortcuts), two-axis multi-theme system (System/Light/Dark + 5 palettes with **Pinora Sage** default), and atomic JSON settings persistence (`settings.json`), with unit + headless GPUI tests.
 - **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
 - **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
 - **Key Entry Points for Resume**:
