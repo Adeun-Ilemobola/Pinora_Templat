@@ -10,7 +10,7 @@
 - **Migration Branch / Base**: `feature/ui-gpui-migration` based on `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`
 - **Target Application**: `UI_GPUI/` (Native Rust + `gpui-kit 0.11.0` + shared `pinora-protocol`)
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/` (plus pre-existing uncommitted user changes in `Firmware_Templates/` preserved untouched)
-- **Current Status**: **CANOPY 1 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 2 (Shell, Navigation, Multi-Theme Design System & Settings Persistence)**
+- **Current Status**: **CANOPY 2 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 3 (Shared Protocol Integration, Session State & Native Transports)**
 - **Source Version / Candidate**: `0.8.0-alpha` (no RC built yet; planned local RC `release/0.8.0-alpha-gpui-rc.1/` at CANOPY 7)
 - **Cleanup State**: Isolated diagnostic builds under `test/build/canopy-baseline*` (git-ignored); see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
 

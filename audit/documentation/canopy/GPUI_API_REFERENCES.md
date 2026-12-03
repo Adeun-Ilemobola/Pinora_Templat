@@ -24,7 +24,7 @@ Inspected directly from Cargo registry (`cargo search gpui-kit`, `cargo info gpu
 ### Critical Dependency Rules
 1. Depend ONLY on `gpui-kit = "0.12.0"` (never separately pin `gpui = "0.2.2"` or a conflicting fork).
 2. For headless UI integration tests, enable `gpui-kit = { version = "0.12.0", features = ["test-support"] }` under `[dev-dependencies]` (or a crate feature) and write tests with `#[gpui_kit::test]` importing Kit types explicitly so `gpui_kit::*` doesn't shadow Rust's `#[test]`.
-3. Register `gpui_kit::assets::Assets` on `gpui_kit::application().with_assets(gpui_kit::assets::Assets)` — verified from `gpui-component-0.12.0/src/icon.rs`: omitting `.with_assets(...)` causes all component SVG icons to render blank!
+3. Register `gpui_kit::assets::AllAssets` on `gpui_kit::application().with_assets(gpui_kit::assets::AllAssets)` — verified from `gpui-kit-assets-0.11.0/src/native_assets.rs` and live Windows Phase 2 smoke logs: `Assets` only embeds default component icons, whereas `AllAssets` embeds the full Lucide icon catalog (`circuit-board`, `radar`, `terminal`, `bluetooth`, `wifi`, `cable`, `monitor`, etc.) with zero missing-asset warnings.
 
 ## 2. Official Documentation & Verified Local Source References
 

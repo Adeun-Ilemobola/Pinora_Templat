@@ -18,3 +18,11 @@
 - Scaffolded standalone `UI_GPUI/` crate (`pinora-studio 0.8.0-alpha`, edition 2024) linking `../protocol` (`features = ["auth"]`), copied `assets/icon.png` (preserving `UI/`), locked `UI_GPUI/Cargo.lock`, implemented `FoundationShell` + `PINORA_SMOKE_EXIT_MS` smoke harness and headless `#[gpui_kit::test]` suite.
 - Verified: `cargo fmt --check` (0), `cargo test --locked` (2/2 pass in 0.02 s), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings), real Windows native launch on Direct3D 11.1 (`Intel(R) UHD Graphics`) exited cleanly with code `0`.
 - Phase 1 technical gate: **PASS**. Committing & pushing Phase 1 checkpoint, then proceeding to CANOPY 2.
+
+## 2026-12-03 — CANOPY 2: Application Shell, Navigation, Multi-Theme Design System & Settings Persistence
+- Committed & pushed CANOPY 1 to `origin/feature/ui-gpui-migration` (`024bd8b23fc2b9263ec5a8658ffc49ea20f6082c`).
+- Implemented centralized two-axis multi-theme system in `UI_GPUI/src/theme/`: `AppearanceMode::{System, Light, Dark}` (tracking live OS appearance via `window.observe_window_appearance`) × 5 curated palettes (`PinoraSage` default extracted verbatim from `UI/src/index.css`, `CanopyMoss`, `SlateBlueprint`, `AmberLab`, `CobaltTelemetry`) applied atomically via `Theme::update`.
+- Implemented atomic JSON settings persistence in `UI_GPUI/src/settings/mod.rs` (`%APPDATA%\PinoraStudio\settings.json`) with corrupt/unknown-variant fallback and baud/port sanitization.
+- Implemented persistent `AppShell` (`UI_GPUI/src/app/{mod.rs,shell.rs}`) with GPUI Kit collapsible `Sidebar`, `Pinora.` brand header, 4 routes (`Dashboard`, `LiDAR`, `Logs`, `Settings`), keyboard shortcuts (`Ctrl+1..4`, `Ctrl+,`, `Ctrl+B`, `Ctrl+Shift+T`), header breadcrumb & quick theme controls, `StatusBar`, and full interactive `Settings` page (`UI_GPUI/src/pages/settings.rs`).
+- Verified: 8/8 tests passing (5 unit + 3 headless GPUI UI integration tests covering real sidebar clicks, collapse, live 5-palette switching, and disk restart persistence), 0 clippy warnings, `rustfmt` clean, Windows Direct3D 11.1 launch smoke exit 0.
+- Phase 2 technical gate: **PASS**. Committing & pushing Phase 2 checkpoint, then proceeding to CANOPY 3.
