@@ -34,12 +34,14 @@ pub struct SettingsCallbacks {
     pub on_default_transport: SettingCallback<TransportKind>,
     pub on_default_baud: SettingCallback<u32>,
     pub on_simulation_toggle: SettingCallback<bool>,
+    pub on_forget_device: SettingCallback<String>,
 }
 
 pub fn render_settings_page(
     settings: &AppSettings,
     settings_path: Option<&std::path::Path>,
     save_error: Option<&str>,
+    paired_devices: &[String],
     callbacks: SettingsCallbacks,
     cx: &App,
 ) -> impl IntoElement {
@@ -53,6 +55,7 @@ pub fn render_settings_page(
     let on_transport = callbacks.on_default_transport;
     let on_baud = callbacks.on_default_baud;
     let on_sim = callbacks.on_simulation_toggle;
+    let on_forget = callbacks.on_forget_device;
 
     v_flex()
         .w_full()
@@ -406,6 +409,105 @@ pub fn render_settings_page(
                             None => "Running in memory-only settings mode.".to_string(),
                         }),
                 ),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .p_5()
+                .gap_4()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.group_box)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Icon::new(IconName::Shield)
+                                        .size(px(16.0))
+                                        .text_color(theme.primary),
+                                )
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_semibold()
+                                        .child("Paired Devices & Local Keys"),
+                                ),
+                        )
+                        .child(
+                            Tag::secondary()
+                                .outline()
+                                .child(format!("{} paired", paired_devices.len())),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("Paired HMAC keys are kept locally on disk and never displayed. Connect an ESP32 over USB Serial on the Dashboard to pair or clear its key."),
+                )
+                .child(if paired_devices.is_empty() {
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.background.opacity(0.5))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("No paired ESP32 devices stored on this desktop.")
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .children(paired_devices.iter().map(|device_id| {
+                            let id_clone = device_id.clone();
+                            let cb = on_forget.clone();
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.background.opacity(0.5))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(IconName::Key)
+                                                .size(px(14.0))
+                                                .text_color(theme.muted_foreground),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(theme.mono_font_family.clone())
+                                                .text_color(theme.foreground)
+                                                .child(device_id.clone()),
+                                        ),
+                                )
+                                .child(
+                                    Button::new(format!("settings-forget-{device_id}"))
+                                        .outline()
+                                        .label("Forget key")
+                                        .on_click(move |_: &ClickEvent, window, cx| {
+                                            cb(id_clone.clone(), window, cx);
+                                        }),
+                                )
+                        }))
+                        .into_any_element()
+                }),
         )
 }
 

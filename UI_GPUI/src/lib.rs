@@ -4,6 +4,7 @@
 //! WebView or IPC serialization layers.
 
 pub mod app;
+pub mod components;
 pub mod pages;
 pub mod services;
 pub mod settings;

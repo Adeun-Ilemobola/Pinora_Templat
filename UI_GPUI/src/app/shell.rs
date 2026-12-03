@@ -26,6 +26,8 @@ use crate::{
     APP_VERSION,
     app::{CycleAppearance, GoDashboard, GoLidar, GoLogs, GoSettings, Route, ToggleSidebar},
     pages::{
+        dashboard::DashboardPage,
+        logs::LogsPage,
         page_header,
         settings::{SettingsCallbacks, render_settings_page},
         workspace_placeholder_card,
@@ -41,6 +43,8 @@ use crate::{
 pub struct AppShell {
     active_route: Route,
     state: Entity<AppState>,
+    dashboard: Entity<DashboardPage>,
+    logs: Entity<LogsPage>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -64,6 +68,8 @@ impl AppShell {
         };
         apply_theme(appearance, palette, Some(window), cx);
 
+        let dashboard = cx.new(|cx| DashboardPage::new(state.clone(), window, cx));
+        let logs = cx.new(|cx| LogsPage::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         let appearance_sub = window.observe_window_appearance(|window, cx| {
             let current = PinoraThemeState::global(cx);
@@ -76,6 +82,8 @@ impl AppShell {
         Self {
             active_route: Route::Dashboard,
             state,
+            dashboard,
+            logs,
             focus_handle,
             _subscriptions: vec![appearance_sub, state_sub],
         }
@@ -414,29 +422,7 @@ impl AppShell {
 
     fn render_active_page(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         match self.active_route {
-            Route::Dashboard => v_flex()
-                .w_full()
-                .gap_6()
-                .child(page_header(
-                    "Control center",
-                    "Dashboard",
-                    "A clear view of your hardware. Connect, monitor, and control.",
-                    Some(
-                        Tag::secondary()
-                            .outline()
-                            .child("No device connected")
-                            .into_any_element(),
-                    ),
-                    cx,
-                ))
-                .child(workspace_placeholder_card(
-                    IconName::Cable,
-                    "Your workspace starts here",
-                    "Transport controls (Bluetooth SPP, Wi-Fi TCP, USB Serial), ESP32 statistics, Device security, and all 8 module cards connect in Phases 3–4.",
-                    "CANOPY Phase 2 Shell Preview · Live transports land in Phase 3–4",
-                    cx,
-                ))
-                .into_any_element(),
+            Route::Dashboard => self.dashboard.clone().into_any_element(),
             Route::Lidar => v_flex()
                 .w_full()
                 .gap_6()
@@ -451,28 +437,11 @@ impl AppShell {
                     IconName::Radar,
                     "Ready for a new perspective",
                     "No LiDAR has registered. Native 181×181 angular range heatmap, ROI selection, and pan/tilt controls connect in Phase 5.",
-                    "CANOPY Phase 2 Shell Preview · LiDAR viewport lands in Phase 5",
+                    "CANOPY Phase 4 · LiDAR viewport lands in Phase 5",
                     cx,
                 ))
                 .into_any_element(),
-            Route::Logs => v_flex()
-                .w_full()
-                .gap_6()
-                .child(page_header(
-                    "Diagnostics",
-                    "Logs",
-                    "Registration, system messages, module activity, and raw device console output.",
-                    None,
-                    cx,
-                ))
-                .child(workspace_placeholder_card(
-                    IconName::Terminal,
-                    "No messages yet",
-                    "Virtualized 5,000-entry protocol history, filters, JSON export, and Device Console tab connect in Phase 4.",
-                    "CANOPY Phase 2 Shell Preview · Virtualized log engine lands in Phase 4",
-                    cx,
-                ))
-                .into_any_element(),
+            Route::Logs => self.logs.clone().into_any_element(),
             Route::Settings => {
                 let entity = cx.entity().downgrade();
                 let e1 = entity.clone();
@@ -480,17 +449,20 @@ impl AppShell {
                 let e3 = entity.clone();
                 let e4 = entity.clone();
                 let e5 = entity.clone();
-                let e6 = entity;
+                let e6 = entity.clone();
+                let state_for_forget = self.state.clone();
 
                 let state = self.state.read(cx);
                 let settings_snapshot = state.settings().clone();
                 let settings_path = state.settings_path().map(std::path::Path::to_path_buf);
                 let settings_error = state.settings_error().map(str::to_string);
+                let paired_devices = state.paired_devices().to_vec();
 
                 render_settings_page(
                     &settings_snapshot,
                     settings_path.as_deref(),
                     settings_error.as_deref(),
+                    &paired_devices,
                     SettingsCallbacks {
                         on_appearance: std::rc::Rc::new(move |mode, window, cx| {
                             let _ = e1.update(cx, |this, cx| {
@@ -525,6 +497,11 @@ impl AppShell {
                             let _ = e6.update(cx, |this, cx| {
                                 this.mutate_settings(cx, |s| s.enable_simulation_mode = enabled);
                                 cx.notify();
+                            });
+                        }),
+                        on_forget_device: std::rc::Rc::new(move |device_id: String, _window, cx| {
+                            state_for_forget.update(cx, |st, cx| {
+                                st.forget_device_key(device_id, cx);
                             });
                         }),
                     },

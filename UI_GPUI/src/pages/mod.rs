@@ -1,5 +1,7 @@
 //! Top-level feature pages rendered inside [`crate::app::AppShell`].
 
+pub mod dashboard;
+pub mod logs;
 pub mod settings;
 
 use gpui_kit::{

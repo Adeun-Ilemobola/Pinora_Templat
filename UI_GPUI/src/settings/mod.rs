@@ -28,6 +28,15 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Serial => "serial",
+            Self::Bluetooth => "bluetooth",
+            Self::Wifi => "wifi",
+            Self::Simulated => "simulated",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Serial => "USB Serial",

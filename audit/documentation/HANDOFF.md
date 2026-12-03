@@ -9,8 +9,8 @@
   - `M Firmware_Templates/src/core/transport/bluetooth.rs`
   - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
-- **Last Completed Parent Phase**: **CANOPY 3** (Shared Protocol Integration, Session State & Native Transports — Gate Passed, `38/38` tests, 0 clippy warnings)
-- **Exact Next Work Item**: **CANOPY 4** — Implement Dashboard (`TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom `PivotSlider` & `StepperDial`, all 8 Dashboard module views), virtualized `Logs` page (5,000-entry Protocol Logs + Device Console sub-tab + native JSON export), and paired-device management in `Settings`, verified by unit & headless GPUI tests against `MockTransport`.
+- **Last Completed Parent Phase**: **CANOPY 4** (Dashboard, 8 Module Families, Device Security, Virtualized Logs + Device Console & Settings Paired Devices — Gate Passed, `49/49` tests, 0 clippy warnings)
+- **Exact Next Work Item**: **CANOPY 5** — Implement `UI_GPUI/src/lidar/{mod.rs,geometry.rs,viewport.rs}` (181×181 angular range heatmap, 40-band cyan→violet color math, sparse GPU `canvas` rendering, zoom `1×..4×` + pan + reset, hover inspection, click-to-move, 2-corner ROI selection, keyboard nav), `UI_GPUI/src/pages/lidar.rs` (`parent_id`-first child resolution + `PartialLidarNotice`, ROI & step validation, coalesced X/Y child servo sliders, rangefinder telemetry), and the 32,761-cell (328-chunk) synthetic performance benchmark + headless GPUI LiDAR test.
 - **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
 - **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
 - **Key Entry Points for Resume**:
