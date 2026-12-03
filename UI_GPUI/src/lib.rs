@@ -5,7 +5,9 @@
 
 pub mod app;
 pub mod pages;
+pub mod services;
 pub mod settings;
+pub mod state;
 pub mod theme;
 
 use gpui_kit::App;

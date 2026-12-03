@@ -52,12 +52,12 @@ Total issues: **41** (`ISS-0001`–`ISS-0041`) — **40 Verified**, **1 Partiall
 
 ## Operation CANOPY Issues (`ISS-0042`–`ISS-0046`)
 
-CANOPY subtotal: **5** (0 Critical, 0 High, 4 Medium, 1 Low) — **4 Planned**, **1 Open (Host Env Limitation)**. Combined repository total: **46** (`ISS-0001`–`ISS-0046`).
+CANOPY subtotal: **5** (0 Critical, 0 High, 4 Medium, 1 Low) — **3 Verified**, **1 In Progress (`ISS-0045`)**, **1 Open (Host Env Limitation)**. Combined repository total: **46** (`ISS-0001`–`ISS-0046`).
 
 | ID | Severity | Type / Category | Priority | Phase | Status | Summary |
 |---|---|---|---|---|---|---|
-| [ISS-0042](../issues/medium/ISS-0042.md) | Medium | Technical Debt / Architecture | P1 | CANOPY 3 | **Planned** | Legacy `UI/` duplicates `pinora-protocol` in TS Zod + JSON-over-IPC + 9 fragmented Zustand stores; eliminated in native `UI_GPUI/`. |
-| [ISS-0043](../issues/medium/ISS-0043.md) | Medium | Risk / Transport | P1 | CANOPY 3 | **Planned** | Windows Bluetooth Classic SPP virtual COM discovery requires off-UI PnP `BTHENUM\*` filtering (excluding `_LOCALMFG&0000\`) & 10 s cache; align with firmware BR/EDR identity metadata. |
-| [ISS-0044](../issues/medium/ISS-0044.md) | Medium | Risk / Persistence | P1 | CANOPY 2–3 | **Planned** | Native `UI_GPUI/` needs atomic JSON settings persistence (`settings.json`) and read-only first-run import of paired keys from legacy `%APPDATA%\com.owner.ui\device-keys.json`. |
-| [ISS-0045](../issues/medium/ISS-0045.md) | Medium | Improvement / UI-UX | P2 | CANOPY 2, 4, 5 | **Planned** | Expose missing legacy capabilities cleanly in `UI_GPUI/`: Settings/multi-palette UI, paired-device Forget list, Wi-Fi bind address, Device Console tab, Servo pivot limits, Stepper `MoveToOrigin`, and `parent_id`-first LiDAR child discovery. |
+| [ISS-0042](../issues/medium/ISS-0042.md) | Medium | Technical Debt / Architecture | P1 | CANOPY 3 | **Verified** | Single-pass typed `pinora-protocol` decoding + one authoritative GPUI `Entity<AppState>` & typed `ModuleRegistry`; all 120 golden wire vectors pass (`tests/protocol_compat.rs`). |
+| [ISS-0043](../issues/medium/ISS-0043.md) | Medium | Risk / Transport | P1 | CANOPY 3 | **Verified** | Off-UI-thread Windows outgoing SPP PnP discovery (`CREATE_NO_WINDOW`, 10 s `TtlCache`), DTR/RTS separation, and protocol v2 HMAC handshake implemented & host-tested (physical hardware check tracked in `ISS-0046`). |
+| [ISS-0044](../issues/medium/ISS-0044.md) | Medium | Risk / Persistence | P1 | CANOPY 2–3 | **Verified** | Atomic JSON `settings.json` persistence + atomic `device-keys.json` with rollback and read-only first-run import from `%APPDATA%\com.owner.ui\device-keys.json` verified by unit & integration tests. |
+| [ISS-0045](../issues/medium/ISS-0045.md) | Medium | Improvement / UI-UX | P2 | CANOPY 2, 4, 5 | **In Progress** | Settings/multi-palette UI landed (Phase 2) and `parent_id`-first LiDAR child resolution landed in `ModuleRegistry` (Phase 3); remaining UI controls land in CANOPY 4–5. |
 | [ISS-0046](../issues/low/ISS-0046.md) | Low | Observation / Environment | P3 | Unassigned (Env) | **Open** | Host Cargo cache corruption in `brotli-8.0.4` blocks legacy `UI/src-tauri` test build (does not affect `UI_GPUI/`); physical ESP32 hardware absent for automated bench tests. |

@@ -2,9 +2,9 @@
 //! scrollable route content area, and [`StatusBar`].
 
 use gpui_kit::{
-    App, ClickEvent, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Role, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, TestSupportExt as _, Window,
+    App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, TestSupportExt as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Collapsible as _, Icon, Side, StyledExt as _,
@@ -30,24 +30,38 @@ use crate::{
         settings::{SettingsCallbacks, render_settings_page},
         workspace_placeholder_card,
     },
+    services::device_keys::DeviceKeys,
     settings::{AppSettings, SettingsStore, TransportKind},
+    state::{AppState, ConnectionStatus, auth::AuthTone},
     theme::{AppearanceMode, ColorPalette, PinoraThemeState, apply_theme},
 };
 
-/// Persistent desktop shell owning active navigation route, persisted settings,
+/// Persistent desktop shell owning active navigation route, shared [`AppState`],
 /// OS appearance synchronization, and top-level keyboard shortcuts.
 pub struct AppShell {
     active_route: Route,
-    settings: SettingsStore,
-    settings_error: Option<String>,
+    state: Entity<AppState>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AppShell {
+    /// Convenience constructor used by headless tests with an isolated settings
+    /// store and empty in-memory key store.
     pub fn new(settings: SettingsStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let appearance = settings.data().appearance;
-        let palette = settings.data().palette;
+        let state = cx.new(|cx| AppState::new(settings, DeviceKeys::default(), cx));
+        Self::with_state(state, window, cx)
+    }
+
+    pub fn with_state(
+        state: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (appearance, palette) = {
+            let s = state.read(cx).settings();
+            (s.appearance, s.palette)
+        };
         apply_theme(appearance, palette, Some(window), cx);
 
         let focus_handle = cx.focus_handle();
@@ -57,22 +71,26 @@ impl AppShell {
                 apply_theme(current.appearance, current.palette, Some(window), cx);
             }
         });
+        let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
 
         Self {
             active_route: Route::Dashboard,
-            settings,
-            settings_error: None,
+            state,
             focus_handle,
-            _subscriptions: vec![appearance_sub],
+            _subscriptions: vec![appearance_sub, state_sub],
         }
+    }
+
+    pub fn state(&self) -> &Entity<AppState> {
+        &self.state
     }
 
     pub fn active_route(&self) -> Route {
         self.active_route
     }
 
-    pub fn settings(&self) -> &AppSettings {
-        self.settings.data()
+    pub fn settings<'a>(&self, cx: &'a App) -> &'a AppSettings {
+        self.state.read(cx).settings()
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -89,7 +107,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.mutate_settings(cx, |s| s.appearance = appearance);
-        let palette = self.settings.data().palette;
+        let palette = self.state.read(cx).settings().palette;
         apply_theme(appearance, palette, Some(window), cx);
         cx.notify();
     }
@@ -101,13 +119,13 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.mutate_settings(cx, |s| s.palette = palette);
-        let appearance = self.settings.data().appearance;
+        let appearance = self.state.read(cx).settings().appearance;
         apply_theme(appearance, palette, Some(window), cx);
         cx.notify();
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        let next = !self.settings.data().sidebar_collapsed;
+        let next = !self.state.read(cx).settings().sidebar_collapsed;
         self.set_sidebar_collapsed(next, cx);
     }
 
@@ -117,7 +135,7 @@ impl AppShell {
     }
 
     pub fn cycle_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match self.settings.data().appearance {
+        let next = match self.state.read(cx).settings().appearance {
             AppearanceMode::System => {
                 if cx.theme().is_dark() {
                     AppearanceMode::Light
@@ -131,17 +149,50 @@ impl AppShell {
         self.set_appearance(next, window, cx);
     }
 
-    fn mutate_settings(&mut self, _cx: &mut Context<Self>, edit: impl FnOnce(&mut AppSettings)) {
-        match self.settings.update(edit) {
-            Ok(()) => self.settings_error = None,
-            Err(error) => self.settings_error = Some(error),
-        }
+    fn mutate_settings(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut AppSettings)) {
+        self.state.update(cx, |state, cx| {
+            state.update_settings(edit, cx);
+        });
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let collapsed = self.settings.data().sidebar_collapsed;
+        let state = self.state.read(cx);
+        let collapsed = state.settings().sidebar_collapsed;
         let active = self.active_route;
+        let conn_status = state.status();
+        let active_transport = state.active_transport();
+        let is_simulated = state.is_simulated();
+        let auth_summary = state.auth_summary();
+        let module_count = state.registry().len();
+
+        let status_dot_color = match conn_status {
+            ConnectionStatus::Connected => {
+                if is_simulated {
+                    theme.info
+                } else {
+                    theme.success
+                }
+            }
+            ConnectionStatus::Listening | ConnectionStatus::Connecting => theme.warning,
+            ConnectionStatus::Error => theme.danger,
+            ConnectionStatus::Disconnected => theme.muted_foreground,
+        };
+        let status_heading = match (conn_status, active_transport) {
+            (ConnectionStatus::Connected, Some(kind)) => format!("Connected · {}", kind.label()),
+            (ConnectionStatus::Listening, Some(kind)) => format!("Listening · {}", kind.label()),
+            (ConnectionStatus::Connecting, Some(kind)) => {
+                format!("Connecting · {}", kind.label())
+            }
+            _ => conn_status.label().to_string(),
+        };
+        let status_subtitle = if conn_status == ConnectionStatus::Connected {
+            format!("{} · {module_count} module(s)", auth_summary.title)
+        } else if let Some(err) = state.status_error() {
+            err.to_string()
+        } else {
+            "Your hardware. One workspace.".to_string()
+        };
 
         let nav_click = |route: Route, cx: &Context<Self>| {
             let entity = cx.entity().downgrade();
@@ -211,26 +262,28 @@ impl AppShell {
                 .child(
                     h_flex()
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(
-                            div()
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(theme.muted_foreground),
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().size(px(7.0)).rounded_full().bg(status_dot_color))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(theme.foreground)
+                                        .child(status_heading),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_medium()
-                                .text_color(theme.foreground)
-                                .child("Disconnected"),
-                        ),
+                        .children(is_simulated.then(|| Tag::info().outline().child("Simulated"))),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("Your hardware. One workspace."),
+                        .child(status_subtitle),
                 ),
         );
 
@@ -269,7 +322,7 @@ impl AppShell {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let theme_state = PinoraThemeState::global(cx);
-        let collapsed = self.settings.data().sidebar_collapsed;
+        let collapsed = self.state.read(cx).settings().sidebar_collapsed;
         let appearance_icon = match theme_state.appearance {
             AppearanceMode::System => IconName::Monitor,
             AppearanceMode::Light => IconName::Sun,
@@ -429,10 +482,15 @@ impl AppShell {
                 let e5 = entity.clone();
                 let e6 = entity;
 
+                let state = self.state.read(cx);
+                let settings_snapshot = state.settings().clone();
+                let settings_path = state.settings_path().map(std::path::Path::to_path_buf);
+                let settings_error = state.settings_error().map(str::to_string);
+
                 render_settings_page(
-                    self.settings.data(),
-                    self.settings.path(),
-                    self.settings_error.as_deref(),
+                    &settings_snapshot,
+                    settings_path.as_deref(),
+                    settings_error.as_deref(),
                     SettingsCallbacks {
                         on_appearance: std::rc::Rc::new(move |mode, window, cx| {
                             let _ = e1.update(cx, |this, cx| {
@@ -480,11 +538,15 @@ impl AppShell {
     fn render_status_bar(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let theme_state = PinoraThemeState::global(cx);
-        let sidebar_state = if self.settings.data().sidebar_collapsed {
+        let state = self.state.read(cx);
+        let sidebar_state = if state.settings().sidebar_collapsed {
             "collapsed"
         } else {
             "expanded"
         };
+        let conn_status = state.status();
+        let auth_summary = state.auth_summary();
+        let is_simulated = state.is_simulated();
         let status_summary: SharedString = format!(
             "route:{}|sidebar:{}|appearance:{}|palette:{}",
             self.active_route.id(),
@@ -494,26 +556,60 @@ impl AppShell {
         )
         .into();
 
+        let dot_color = match conn_status {
+            ConnectionStatus::Connected => match auth_summary.tone {
+                AuthTone::Ok => theme.success,
+                AuthTone::Info => {
+                    if is_simulated {
+                        theme.info
+                    } else {
+                        theme.success
+                    }
+                }
+                AuthTone::Warning => theme.warning,
+                AuthTone::Error => theme.danger,
+            },
+            ConnectionStatus::Listening | ConnectionStatus::Connecting => theme.warning,
+            ConnectionStatus::Error => theme.danger,
+            ConnectionStatus::Disconnected => theme.muted_foreground,
+        };
+
+        let left_text = match conn_status {
+            ConnectionStatus::Connected => {
+                let target = state.active_target().unwrap_or("Device");
+                format!("Connected ({target}) · {}", auth_summary.title)
+            }
+            ConnectionStatus::Listening => {
+                let bind = state.active_target().unwrap_or("0.0.0.0");
+                format!("Listening on {bind}")
+            }
+            ConnectionStatus::Connecting => {
+                let target = state.active_target().unwrap_or("device");
+                format!("Connecting to {target}…")
+            }
+            ConnectionStatus::Error => state
+                .status_error()
+                .map(str::to_string)
+                .unwrap_or_else(|| "Connection error".into()),
+            ConnectionStatus::Disconnected => format!(
+                "Disconnected · Default: {}",
+                state.settings().default_transport.label()
+            ),
+        };
+
         StatusBar::new()
             .left(
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .bg(theme.muted_foreground),
-                    )
+                    .child(div().size(px(7.0)).rounded_full().bg(dot_color))
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "Disconnected · Default: {}",
-                                self.settings.data().default_transport.label()
-                            )),
-                    ),
+                            .child(left_text),
+                    )
+                    .children(is_simulated.then(|| Tag::info().outline().child("Simulated"))),
             )
             .child(
                 div()

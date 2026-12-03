@@ -10,9 +10,9 @@
 - **Migration Branch / Base**: `feature/ui-gpui-migration` based on `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`
 - **Target Application**: `UI_GPUI/` (Native Rust + `gpui-kit 0.11.0` + shared `pinora-protocol`)
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/` (plus pre-existing uncommitted user changes in `Firmware_Templates/` preserved untouched)
-- **Current Status**: **CANOPY 2 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 3 (Shared Protocol Integration, Session State & Native Transports)**
+- **Current Status**: **CANOPY 3 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 4 (Dashboard, 8 Module Families, Device Security, Logs & Settings UI)**
 - **Source Version / Candidate**: `0.8.0-alpha` (no RC built yet; planned local RC `release/0.8.0-alpha-gpui-rc.1/` at CANOPY 7)
-- **Cleanup State**: Isolated diagnostic builds under `test/build/canopy-baseline*` (git-ignored); see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
+- **Cleanup State**: Isolated diagnostic builds under `test/build/canopy*` (git-ignored); see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
 
 ### Operation CANOPY Issue Summary (`ISS-0042`–`ISS-0046`)
 
@@ -20,9 +20,9 @@
 |---|---|---|---|---|
 | Critical | 0 | 0 | 0 | — |
 | High | 0 | 0 | 0 | — |
-| Medium | 4 (`ISS-0042`–`ISS-0045`) | 0 | 0 | Scheduled across CANOPY 2–5 |
+| Medium | 1 (`ISS-0045` In Progress) | 0 | 3 (`ISS-0042`–`ISS-0044`) | Remaining UI controls land in CANOPY 4–5 |
 | Low | 1 (`ISS-0046`) | 0 | 0 | Host cache / hardware env limitation |
-| **CANOPY Subtotal** | **5** | **0** | **0** | Combined repo total: **46** (`ISS-0001`–`ISS-0046`) |
+| **CANOPY Subtotal** | **2** | **0** | **3** | Combined repo total: **46** (`ISS-0001`–`ISS-0046`) |
 
 ### Operation CANOPY Authoritative Documentation Index
 

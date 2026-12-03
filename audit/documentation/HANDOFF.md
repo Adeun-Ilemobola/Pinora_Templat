@@ -9,8 +9,8 @@
   - `M Firmware_Templates/src/core/transport/bluetooth.rs`
   - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
-- **Last Completed Parent Phase**: **CANOPY 2** (Application Shell, Navigation, Multi-Theme Design System & Settings Persistence — Gate Passed)
-- **Exact Next Work Item**: **CANOPY 3** — Implement `UI_GPUI/src/services/` (`line_classifier`, `device_keys` with read-only legacy import, `auth_link`, Windows `bluetooth_ports` with 10 s cache, `serial_transport`, `wifi_transport`, deterministic `mock_transport`, `session`) and authoritative `UI_GPUI/src/state/` (`AppState`, `registry`, `logs`, `auth`), validated against all 120 golden wire fixtures and loopback TCP/handshake tests.
+- **Last Completed Parent Phase**: **CANOPY 3** (Shared Protocol Integration, Session State & Native Transports — Gate Passed, `38/38` tests, 0 clippy warnings)
+- **Exact Next Work Item**: **CANOPY 4** — Implement Dashboard (`TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom `PivotSlider` & `StepperDial`, all 8 Dashboard module views), virtualized `Logs` page (5,000-entry Protocol Logs + Device Console sub-tab + native JSON export), and paired-device management in `Settings`, verified by unit & headless GPUI tests against `MockTransport`.
 - **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
 - **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
 - **Key Entry Points for Resume**:

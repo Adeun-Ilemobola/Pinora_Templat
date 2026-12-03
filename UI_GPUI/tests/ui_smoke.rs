@@ -103,7 +103,7 @@ fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
 
         // Toggle sidebar collapse via SidebarToggleButton ("collapse")
         window.click("collapse", cx);
-        assert!(shell.read(cx).settings().sidebar_collapsed);
+        assert!(shell.read(cx).settings(cx).sidebar_collapsed);
         assert_eq!(
             window.find("shell-status-summary").label(),
             Some("route:settings|sidebar:collapsed|appearance:system|palette:pinora-sage")
@@ -111,7 +111,7 @@ fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
 
         // Expand sidebar back
         window.click("collapse", cx);
-        assert!(!shell.read(cx).settings().sidebar_collapsed);
+        assert!(!shell.read(cx).settings(cx).sidebar_collapsed);
         assert_eq!(
             window.find("shell-status-summary").label(),
             Some("route:settings|sidebar:expanded|appearance:system|palette:pinora-sage")
@@ -152,7 +152,7 @@ fn settings_switches_appearance_and_all_five_palettes_live(cx: &mut TestAppConte
         ] {
             window.click(format!("palette-{}", palette.id()), cx);
             assert_eq!(PinoraThemeState::global(cx).palette, palette);
-            assert_eq!(shell.read(cx).settings().palette, palette);
+            assert_eq!(shell.read(cx).settings(cx).palette, palette);
         }
 
         // Switch to Light mode and verify persisted settings file on disk

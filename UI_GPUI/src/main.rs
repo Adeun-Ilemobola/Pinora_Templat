@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::{
     App, AppContext, Bounds, Point, Size, TitlebarOptions, WindowBounds, WindowOptions, px,
 };
-use pinora_studio::{app::AppShell, init_app, settings::SettingsStore};
+use pinora_studio::{app::AppShell, init_app, state::AppState};
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -18,7 +18,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx: &mut App| {
             init_app(cx);
-            let settings = SettingsStore::load_default();
+            let app_state = cx.new(AppState::load_default);
 
             let bounds = Bounds::centered(
                 None,
@@ -44,7 +44,7 @@ fn main() {
             };
 
             if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| AppShell::new(settings, window, cx))
+                cx.new(|cx| AppShell::with_state(app_state, window, cx))
             }) {
                 log::error!("Failed to open Pinora Studio window: {error:#}");
                 cx.quit();
