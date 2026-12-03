@@ -8,7 +8,7 @@
 
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window,
+    Role, StatefulInteractiveElement as _, Styled, Subscription, TestSupportExt as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, Icon, StyledExt as _,
@@ -304,7 +304,8 @@ impl Render for LidarPage {
         if rangefinder.is_none() {
             missing.push("rangefinder (Rangefinder)");
         }
-        if !missing.is_empty() {
+        let (Some(servo_x), Some(servo_y), Some(rangefinder)) = (servo_x, servo_y, rangefinder)
+        else {
             return v_flex()
                 .w_full()
                 .gap_6()
@@ -318,6 +319,9 @@ impl Render for LidarPage {
                 .child(
                     v_flex()
                         .id("lidar-partial-notice")
+                        .role(Role::Alert)
+                        .test_support()
+                        .aria_label("LiDAR registration incomplete")
                         .w_full()
                         .items_center()
                         .justify_center()
@@ -353,11 +357,7 @@ impl Render for LidarPage {
                         ),
                 )
                 .into_any_element();
-        }
-
-        let servo_x = servo_x.expect("checked above");
-        let servo_y = servo_y.expect("checked above");
-        let rangefinder = rangefinder.expect("checked above");
+        };
 
         self.active_lidar_id = Some(lidar_entry.id.clone());
         self.servo_x_id = Some(servo_x.id.clone());

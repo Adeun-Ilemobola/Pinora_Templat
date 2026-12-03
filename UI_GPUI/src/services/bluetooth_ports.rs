@@ -105,13 +105,13 @@ pub fn list_serial_ports() -> Result<Vec<PortInfo>, String> {
 }
 
 /// Enumerates paired outgoing Bluetooth Classic SPP COM ports (blocking; call off the UI thread).
-pub fn list_bluetooth_ports(
-    #[allow(unused_variables)] refresh: bool,
-) -> Result<Vec<PortInfo>, String> {
+pub fn list_bluetooth_ports(refresh: bool) -> Result<Vec<PortInfo>, String> {
     let ports = serialport::available_ports()
         .map_err(|error| format!("Could not list paired Bluetooth COM ports: {error}"))?;
     #[cfg(windows)]
     let windows_bt = windows_bluetooth_ports(refresh)?;
+    #[cfg(not(windows))]
+    let _ = refresh;
 
     Ok(ports
         .into_iter()

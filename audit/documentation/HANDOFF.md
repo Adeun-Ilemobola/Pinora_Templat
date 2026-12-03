@@ -9,8 +9,8 @@
   - `M Firmware_Templates/src/core/transport/bluetooth.rs`
   - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
-- **Last Completed Parent Phase**: **CANOPY 5** (Native 181×181 LiDAR Visualization & Telemetry — Gate Passed, `56/56` tests, 0 clippy warnings, `0.65 ms` grid rebuild / `191 KiB`)
-- **Exact Next Work Item**: **CANOPY 6** — Cross-feature integration tests (disconnect mid-scan, auth state transitions across routes, responsive window sizing at 800×600 / 1280×800 / 1440×900, keyboard shortcut verification, theme persistence), live Windows runtime smoke verification & graphical evidence under `test/runs/canopy-2026-12-03/`, and zero-warning hardening.
+- **Last Completed Parent Phase**: **CANOPY 6** (Integration, Polish, Live Runtime Smoke & Hardening — Gate Passed, `58/58` tests, 0 clippy warnings, 0 prod `.unwrap()`/`.expect()`/`#[allow]`, live Windows Direct3D 11.1 screenshot at `test/runs/canopy-2026-12-03/dashboard-live.png`)
+- **Exact Next Work Item**: **CANOPY 7** — Independent protected-path diff audit (`UI/`, `protocol/`, `Firmware_Templates/`), release build (`cargo build --release --locked`), release tests + release LiDAR benchmark (`cargo test --release --locked`), verified local release candidate (`release/0.8.0-alpha-gpui-rc.1/` with `MANIFEST.sha256`), practical `UI_GPUI/README.md` developer guide, disposable `test/build/` cleanup, final audit reconciliation, commit & push.
 - **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
 - **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
 - **Key Entry Points for Resume**:

@@ -641,6 +641,19 @@ impl AppState {
         cx.notify();
     }
 
+    /// Directly ingests a validated [`ProtocolMessage`] into log history, system
+    /// telemetry, and the module registry (used by replay harnesses and integration tests).
+    pub fn ingest_protocol_message(&mut self, msg: ProtocolMessage, cx: &mut Context<Self>) {
+        self.logs.push(msg.clone());
+        match msg {
+            ProtocolMessage::Registration(reg) => self.registry.register(&reg),
+            ProtocolMessage::ModuleEvent(pkg) => self.registry.apply_event(&pkg),
+            ProtocolMessage::System(info) => self.system_info = Some(info),
+            ProtocolMessage::Auth(_) => {}
+        }
+        cx.notify();
+    }
+
     /// Drains up to `MAX_EVENTS_PER_TICK` queued transport events and updates
     /// state in one notification pass.
     pub fn drain_events(&mut self, cx: &mut Context<Self>) -> usize {

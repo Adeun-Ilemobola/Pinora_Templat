@@ -49,3 +49,14 @@
 - Implemented `LidarPage` (`UI_GPUI/src/pages/lidar.rs`) with `parent_id`-first child discovery & legacy lookup fallback, `PartialLidarNotice`, ROI draft sync (`Send ROI` / `Use reported`), `Start scan` (`Roi` → `SetStep` → `StartScan`) / `Stop scan`, `ScanState::Idol` displayed as `"Idle"`, child rangefinder telemetry, and dual X/Y child servo `PivotSlider`s.
 - Verified: **56/56 tests passing**, synthetic 32,761-cell (328-chunk) benchmark (`0.65 ms` grid rebuild, `5.4×` GPU quad reduction, `191 KiB` memory), `cargo fmt --check` (0), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings), Windows Direct3D 11.1 smoke (exit 0). Resolved & verified `ISS-0045` in full.
 - Phase 5 technical gate: **PASS**. Committing & pushing Phase 5 checkpoint, then proceeding to CANOPY 6.
+
+## 2026-12-03 — CANOPY 6: Integration, Polish, Live Runtime Smoke & Hardening
+- Committed & pushed CANOPY 5 to `origin/feature/ui-gpui-migration` (`dc3b320d2fa51be4046a100a4cc716a98887f2b2`).
+- Audited all production source under `UI_GPUI/src/` for panic-prone `.unwrap()`/`.expect(` calls and `#[allow(...)]` lint suppressions:
+  - Replaced the last 3 `.expect("checked above")` calls in `UI_GPUI/src/pages/lidar.rs` with explicit pattern matching and added accessible `Role::Alert` + `aria_label("LiDAR registration incomplete")` to `lidar-partial-notice`.
+  - Removed the sole `#[allow(unused_variables)]` in `UI_GPUI/src/services/bluetooth_ports.rs` via `#[cfg(not(windows))] let _ = refresh;`.
+  - Verified **0** `.unwrap()`, **0** `.expect(`, and **0** `#[allow(...)]` attributes across non-test production code in `UI_GPUI/src/`.
+- Added `AppState::ingest_protocol_message` in `UI_GPUI/src/state/mod.rs` and created `UI_GPUI/tests/integration_hardening.rs` testing mid-scan disconnect recovery, partial LiDAR alert rendering, real keyboard shortcuts (`Ctrl+1..4`, `Ctrl+B`, `Ctrl+Shift+T`), and responsive layout sweeps at `800×600`, `1280×800`, and `1440×900` across all 4 routes in both Light (`PinoraSage`) and Dark (`CobaltTelemetry`) themes.
+- Executed real Windows Direct3D 11.1 graphical runtime smoke run (`Intel(R) UHD Graphics`, `1296×859` `"Pinora Studio"` window, exit `0`, zero missing Lucide assets, live Windows Bluetooth SPP discovery showing host paired port `COM7`), captured & visually verified `test/runs/canopy-2026-12-03/dashboard-live.png`, and documented evidence in `test/runs/canopy-2026-12-03/SMOKE_SUMMARY.md`.
+- Verified: `cargo fmt --check` (0), `cargo test --locked` (**58/58 passed, 0 failed**), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings).
+- Phase 6 technical gate: **PASS**. Committing & pushing Phase 6 checkpoint, then proceeding to CANOPY 7.
