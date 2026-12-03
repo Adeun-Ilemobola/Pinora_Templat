@@ -1,0 +1,32 @@
+# Operation CANOPY — Git Checkpoints & Remote Sync Ledger
+
+- **Repository Root**: `c:\Dev\Pinora\Pinora_Templat`
+- **Verified Remote**: `origin` → `https://github.com/Adeun-Ilemobola/Pinora_Templat.git`
+- **Migration Branch**: `feature/ui-gpui-migration`
+- **Base Branch / Commit**: `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a` (`refactor(meridian): complete codebase audit, remediation, and branch consolidation`)
+- **Checkpoint Policy**: Standing user authorization for scoped, non-force commits and pushes on `feature/ui-gpui-migration` after every completed numbered parent phase (CANOPY 0 through CANOPY 7).
+
+## Pre-Existing Uncommitted User Work (Preserved Untouched — NEVER Staged)
+
+Observed at startup before any Operation CANOPY edits:
+- `M Firmware_Templates/BLUETOOTH_TRANSPORT.md`
+- `M Firmware_Templates/sdkconfig.defaults`
+- `M Firmware_Templates/src/core/transport/bluetooth.rs`
+- `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
+
+All commits in Operation CANOPY use explicit file-path `git add` and verify `git diff --cached --name-status` to guarantee zero capture of user working-tree files or protected paths (`UI/`, `Firmware_Templates/`, `protocol/`).
+
+## Parent-Phase Checkpoint Table
+
+| Phase | Target Commit Subject | Commit SHA | Push Status (`origin/feature/ui-gpui-migration`) | Verification Evidence |
+|---|---|---|---|---|
+| **CANOPY 0** | `docs(gpui): CANOPY phase 0 audit, design, and migration plan` | *(pending commit)* | *(pending push)* | Phase 0 baseline tests + full audit records |
+| **CANOPY 1** | `feat(gpui): CANOPY phase 1 scaffold native UI_GPUI foundation` | Pending | Pending | Pending |
+| **CANOPY 2** | `feat(gpui): CANOPY phase 2 app shell, navigation, multi-theme, and settings` | Pending | Pending | Pending |
+| **CANOPY 3** | `feat(gpui): CANOPY phase 3 protocol integration, session state, and transports` | Pending | Pending | Pending |
+| **CANOPY 4** | `feat(gpui): CANOPY phase 4 migrate dashboard, module controls, and logs` | Pending | Pending | Pending |
+| **CANOPY 5** | `feat(gpui): CANOPY phase 5 native LiDAR visualization and telemetry` | Pending | Pending | Pending |
+| **CANOPY 6** | `feat(gpui): CANOPY phase 6 integration, polish, and runtime smoke verification` | Pending | Pending | Pending |
+| **CANOPY 7** | `docs(gpui): CANOPY phase 7 final re-audit, release candidate, and handoff` | Pending | Pending | Pending |
+
+*(Note: Per Section 12, each completed phase records its actual committed SHA and remote verification in the phase completion report and updates this table in the next checkpoint commit, avoiding self-referential commit loops.)*

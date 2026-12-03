@@ -47,3 +47,17 @@ Total issues: **41** (`ISS-0001`–`ISS-0041`) — **40 Verified**, **1 Partiall
 | [ISS-0039](../issues/low/ISS-0039.md) | Low | Firmware Cleanup | MERIDIAN 2C | **Verified** | Deleted `pre-script.rhai`, cleaned `pins.rs`, `led.rs`, `hardware/{mod,context}.rs`, `transport/mod.rs`, `board/mod.rs`. |
 | [ISS-0040](../issues/low/ISS-0040.md) | Low | Documentation | MERIDIAN 5 | **Verified** | Updated `README.md`, `BLUETOOTH_TRANSPORT.md`, `disabled_wiring.rs`, and firmware module doc headers to match current source truth. |
 | [ISS-0041](../issues/low/ISS-0041.md) | Low | Micro-Hardening | MERIDIAN 5 | **Verified** | Guarded `Axes::divide(0)` & `RawAxes::scale(0.0)` (+2 tests), derived `Copy/Eq` on fieldless enums, moved `plain` into tests, tightened `PINORA_BLESS == "1"`, improved `RouteError` recovery actions. |
+
+---
+
+## Operation CANOPY Issues (`ISS-0042`–`ISS-0046`)
+
+CANOPY subtotal: **5** (0 Critical, 0 High, 4 Medium, 1 Low) — **4 Planned**, **1 Open (Host Env Limitation)**. Combined repository total: **46** (`ISS-0001`–`ISS-0046`).
+
+| ID | Severity | Type / Category | Priority | Phase | Status | Summary |
+|---|---|---|---|---|---|---|
+| [ISS-0042](../issues/medium/ISS-0042.md) | Medium | Technical Debt / Architecture | P1 | CANOPY 3 | **Planned** | Legacy `UI/` duplicates `pinora-protocol` in TS Zod + JSON-over-IPC + 9 fragmented Zustand stores; eliminated in native `UI_GPUI/`. |
+| [ISS-0043](../issues/medium/ISS-0043.md) | Medium | Risk / Transport | P1 | CANOPY 3 | **Planned** | Windows Bluetooth Classic SPP virtual COM discovery requires off-UI PnP `BTHENUM\*` filtering (excluding `_LOCALMFG&0000\`) & 10 s cache; align with firmware BR/EDR identity metadata. |
+| [ISS-0044](../issues/medium/ISS-0044.md) | Medium | Risk / Persistence | P1 | CANOPY 2–3 | **Planned** | Native `UI_GPUI/` needs atomic JSON settings persistence (`settings.json`) and read-only first-run import of paired keys from legacy `%APPDATA%\com.owner.ui\device-keys.json`. |
+| [ISS-0045](../issues/medium/ISS-0045.md) | Medium | Improvement / UI-UX | P2 | CANOPY 2, 4, 5 | **Planned** | Expose missing legacy capabilities cleanly in `UI_GPUI/`: Settings/multi-palette UI, paired-device Forget list, Wi-Fi bind address, Device Console tab, Servo pivot limits, Stepper `MoveToOrigin`, and `parent_id`-first LiDAR child discovery. |
+| [ISS-0046](../issues/low/ISS-0046.md) | Low | Observation / Environment | P3 | Unassigned (Env) | **Open** | Host Cargo cache corruption in `brotli-8.0.4` blocks legacy `UI/src-tauri` test build (does not affect `UI_GPUI/`); physical ESP32 hardware absent for automated bench tests. |

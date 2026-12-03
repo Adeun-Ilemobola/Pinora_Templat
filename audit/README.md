@@ -1,4 +1,52 @@
-# Operation MERIDIAN — Audit Root
+# Pinora Studio — Audit & Engineering Control Root
+
+## Active Operation: Operation CANOPY (Native GPUI Migration)
+
+- **Operation Codename**: `CANOPY`
+- **Operation ID**: `CANOPY-2026-12-03`
+- **Project Mode**: `AUDIT + CHANGE PLANNING`
+- **Execution Policy**: `AUTONOMOUS` (standing authorization for CANOPY 0–7 scoped commits/pushes on `feature/ui-gpui-migration`; local candidate only, no publication/deployment)
+- **Repository Root**: `c:\Dev\Pinora\Pinora_Templat`
+- **Migration Branch / Base**: `feature/ui-gpui-migration` based on `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`
+- **Target Application**: `UI_GPUI/` (Native Rust + `gpui-kit 0.12.0` + shared `pinora-protocol`)
+- **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/` (plus pre-existing uncommitted user changes in `Firmware_Templates/` preserved untouched)
+- **Current Status**: **CANOPY 0 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 1 (Native Foundation & Verified GPUI Kit Bootstrap)**
+- **Source Version / Candidate**: `0.8.0-alpha` (no RC built yet; planned local RC `release/0.8.0-alpha-gpui-rc.1/` at CANOPY 7)
+- **Cleanup State**: Isolated diagnostic builds under `test/build/canopy-baseline*` (git-ignored); see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
+
+### Operation CANOPY Issue Summary (`ISS-0042`–`ISS-0046`)
+
+| Severity | Open / Planned | Resolved | Verified | Notes |
+|---|---|---|---|---|
+| Critical | 0 | 0 | 0 | — |
+| High | 0 | 0 | 0 | — |
+| Medium | 4 (`ISS-0042`–`ISS-0045`) | 0 | 0 | Scheduled across CANOPY 2–5 |
+| Low | 1 (`ISS-0046`) | 0 | 0 | Host cache / hardware env limitation |
+| **CANOPY Subtotal** | **5** | **0** | **0** | Combined repo total: **46** (`ISS-0001`–`ISS-0046`) |
+
+### Operation CANOPY Authoritative Documentation Index
+
+- [LEGACY_FEATURE_MATRIX.md](documentation/canopy/LEGACY_FEATURE_MATRIX.md) — Complete legacy-to-GPUI parity matrix (`FEAT-01`–`FEAT-21`)
+- [PROTOCOL_INTEGRATION.md](documentation/canopy/PROTOCOL_INTEGRATION.md) — Shared `pinora-protocol` Cargo integration, wire contracts, transports & auth
+- [GPUI_API_REFERENCES.md](documentation/canopy/GPUI_API_REFERENCES.md) — Verified `gpui-kit 0.12.0` / `gpui-component 0.12.0` / `gpui-pre =0.3.15` APIs & patterns
+- [THEME_DESIGN.md](documentation/canopy/THEME_DESIGN.md) — Multi-theme system (System/Light/Dark + 5 palettes, **Pinora Sage** default)
+- [LIDAR_VISUALIZATION.md](documentation/canopy/LIDAR_VISUALIZATION.md) — 2D 181×181 angular heatmap, coordinate math, GPU `canvas` architecture & benchmark plan
+- [GIT_CHECKPOINTS.md](documentation/canopy/GIT_CHECKPOINTS.md) — Branch strategy, preserved dirty files, and parent-phase GitHub checkpoints
+- [CANOPY_AUDIT_REPORT.md](documentation/canopy/CANOPY_AUDIT_REPORT.md) — Phase 0 findings, passes, and risk controls
+- [CANOPY_ARCHITECTURE.md](documentation/canopy/CANOPY_ARCHITECTURE.md) — Native `UI_GPUI/` module layout, ownership, and concurrency invariants
+- [CANOPY_COVERAGE_MAP.md](documentation/canopy/CANOPY_COVERAGE_MAP.md) — Phase 0 file-by-file inspection coverage
+- [CANOPY_REQUIREMENTS.md](documentation/canopy/CANOPY_REQUIREMENTS.md) — Traceable migration requirements (`REQ-C001`–`REQ-C020`)
+- [CANOPY_PHASE_PLAN.md](documentation/canopy/CANOPY_PHASE_PLAN.md) — CANOPY 0–7 detailed roadmap, gates, and rollback strategy
+- [CANOPY_SIMPLIFICATION_PLAN.md](documentation/canopy/CANOPY_SIMPLIFICATION_PLAN.md) — Ranked legacy complexity hotspots eliminated in `UI_GPUI/`
+- [CANOPY_TEST_REPORT.md](documentation/canopy/CANOPY_TEST_REPORT.md) — Baseline test commands, results, limitations, and target test matrix
+- [CANOPY_PROGRESS_LOG.md](documentation/canopy/CANOPY_PROGRESS_LOG.md) — Chronological execution history
+- [CANOPY_REPAIR_EVIDENCE.md](documentation/canopy/CANOPY_REPAIR_EVIDENCE.md) — CANOPY issue-to-verification traceability
+- [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md) — Disposable build/test cleanup ledger
+- Canonical shared records: [ISSUE_REGISTER.md](documentation/ISSUE_REGISTER.md), [DECISIONS.md](documentation/DECISIONS.md), [VERSION_RELEASE.md](documentation/VERSION_RELEASE.md), [HANDOFF.md](documentation/HANDOFF.md)
+
+---
+
+# Completed Prior Operation: Operation MERIDIAN — Audit Root
 
 - **Operation Codename**: `MERIDIAN`
 - **Operation ID**: `MERIDIAN-2026-11-28`

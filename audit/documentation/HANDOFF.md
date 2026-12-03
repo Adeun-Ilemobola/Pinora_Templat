@@ -1,4 +1,28 @@
-# Handoff — Operation MERIDIAN
+# Handoff — Active Operation CANOPY (`CANOPY-2026-12-03`)
+
+- **Operation ID**: `CANOPY-2026-12-03` (`AUTONOMOUS`, `AUDIT + CHANGE PLANNING`)
+- **Repository Root**: `c:\Dev\Pinora\Pinora_Templat`
+- **Current Branch**: `feature/ui-gpui-migration` (branched from `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`)
+- **Pre-existing Uncommitted User Work (DO NOT stage/revert)**:
+  - `M Firmware_Templates/BLUETOOTH_TRANSPORT.md`
+  - `M Firmware_Templates/sdkconfig.defaults`
+  - `M Firmware_Templates/src/core/transport/bluetooth.rs`
+  - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
+- **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
+- **Last Completed Parent Phase**: **CANOPY 0** (Discovery, Design, and Migration Plan — Gate Passed)
+- **Exact Next Work Item**: **CANOPY 1** — Scaffold standalone `UI_GPUI/` crate linking `gpui-kit = "0.12.0"` and `pinora-protocol = { path = "../protocol", features = ["auth"] }`, lock `UI_GPUI/Cargo.lock`, copy icon asset, pass `cargo fmt/check/test/clippy`, headless `#[gpui_kit::test]` smoke test, and Windows launch check, then commit & push Phase 1 checkpoint.
+- **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
+- **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
+- **Key Entry Points for Resume**:
+  - [audit/README.md](../README.md)
+  - [CANOPY_PHASE_PLAN.md](canopy/CANOPY_PHASE_PLAN.md)
+  - [LEGACY_FEATURE_MATRIX.md](canopy/LEGACY_FEATURE_MATRIX.md)
+  - [GPUI_API_REFERENCES.md](canopy/GPUI_API_REFERENCES.md)
+  - [GIT_CHECKPOINTS.md](canopy/GIT_CHECKPOINTS.md)
+
+---
+
+# Preserved Historical Handoff — Operation MERIDIAN
 
 Operation MERIDIAN (`MERIDIAN 0`–`MERIDIAN 5`) is **complete** with **40 of 41** tracked issues verified and **1 partially fixed** (`ISS-0036`, online lockfile prune only). All automated host builds, linters, formatters, ESP32 cross-compilation (`cargo +esp-1.93 check --frozen`), and 391 automated tests pass with zero warnings.
 
