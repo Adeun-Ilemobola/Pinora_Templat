@@ -1,0 +1,4 @@
+# Local verified release-candidate executables remain on disk and are checksummed
+# in MANIFEST.sha256, but are excluded from Git history per Operation CANOPY policy.
+*/artifacts/*.exe
+*/artifacts/*.pdb

@@ -54,13 +54,16 @@ Therefore, the appropriate native visualization is a **2D 181×181 angular range
 - **Live vs Simulated clarity**:
   - Header badge clearly shows `Live (<transport>)`, `Simulated`, or `Disconnected · Last reported readings`.
 
-## 5. Measured Verification & Performance Evidence (Phase 5 — 2026-12-03)
+## 5. Measured Verification & Performance Evidence (Phases 5 & 7 — 2026-12-03)
 
-- **Host**: Windows (`x86_64-pc-windows-msvc`), `rustc 1.99.1`, GPU `Intel(R) UHD Graphics` (Direct3D 11.1), debug unoptimized test profile.
-- **Test command**: `cargo test --manifest-path UI_GPUI/Cargo.toml --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`
+- **Host**: Windows (`x86_64-pc-windows-msvc`), `rustc 1.99.1`, GPU `Intel(R) UHD Graphics` (Direct3D 11.1).
+- **Benchmark Commands**:
+  - Debug: `cargo test --manifest-path UI_GPUI/Cargo.toml --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`
+  - Release: `cargo test --manifest-path UI_GPUI/Cargo.toml --release --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`
 - **Measured Results (`32,761` cells / `328` 100-point serpentine chunks — 100% saturated 181×181 sweep)**:
-  - Full 328-chunk `LidarState::apply` ingestion: **`93.88 ms`** (debug build)
-  - Full `RangeGrid::rebuild` + horizontal scanline run compression: **`0.65 ms`** (debug build; >1,500 rebuilds/sec headroom)
+  - Full 328-chunk `LidarState::apply` ingestion: **`93.88 ms`** (debug) / **`31.07 ms`** (release)
+  - Full `RangeGrid::rebuild` + horizontal scanline run compression: **`0.65 ms`** (debug) / **`0.11 ms`** (release; >9,000 rebuilds/sec headroom)
   - Compressed GPU draw quads: **`6,079` horizontal runs** vs `32,761` raw cells (**`5.4×` quad reduction** even on a worst-case radial gradient at 100% grid fill)
   - Heap memory (`RangeGrid` fixed lookup + run cache): **`191 KiB`** total (well below 512 KiB budget)
 - **Headless GPUI UI Test (`tests/lidar_viz_and_bench.rs`)**: Verified `MockTransport` LiDAR + 3 child module registration (`parent_id`-first), zoom in/out/reset, `Use reported` ROI sync, `Start scan` (`Roi` → `SetStep` → `StartScan`) ingesting 247 serpentine samples across 3 chunks, and `Stop scan`.
+- **Hardware Limitation**: Physical VL53L1X + pan/tilt servo scan verification remains pending attached ESP32 hardware (`ISS-0046`).

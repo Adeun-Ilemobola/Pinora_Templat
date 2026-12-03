@@ -1,24 +1,32 @@
-# Handoff — Active Operation CANOPY (`CANOPY-2026-12-03`)
+# Handoff — Completed Operation CANOPY (`CANOPY-2026-12-03`)
 
 - **Operation ID**: `CANOPY-2026-12-03` (`AUTONOMOUS`, `AUDIT + CHANGE PLANNING`)
+- **Overall Status**: **COMPLETE (Phases CANOPY 0–7 Executed, Verified, Committed & Pushed)**
 - **Repository Root**: `c:\Dev\Pinora\Pinora_Templat`
-- **Current Branch**: `feature/ui-gpui-migration` (branched from `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`)
-- **Pre-existing Uncommitted User Work (DO NOT stage/revert)**:
+- **Migration Branch**: `feature/ui-gpui-migration` (branched from `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`; remote `origin` synced)
+- **Pre-existing Uncommitted User Work (Preserved Untouched — NEVER Staged)**:
   - `M Firmware_Templates/BLUETOOTH_TRANSPORT.md`
   - `M Firmware_Templates/sdkconfig.defaults`
   - `M Firmware_Templates/src/core/transport/bluetooth.rs`
   - `?? PINORA_GPUI_MIGRATION_MASTER_PROMPT.md`
-- **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/`
-- **Last Completed Parent Phase**: **CANOPY 6** (Integration, Polish, Live Runtime Smoke & Hardening — Gate Passed, `58/58` tests, 0 clippy warnings, 0 prod `.unwrap()`/`.expect()`/`#[allow]`, live Windows Direct3D 11.1 screenshot at `test/runs/canopy-2026-12-03/dashboard-live.png`)
-- **Exact Next Work Item**: **CANOPY 7** — Independent protected-path diff audit (`UI/`, `protocol/`, `Firmware_Templates/`), release build (`cargo build --release --locked`), release tests + release LiDAR benchmark (`cargo test --release --locked`), verified local release candidate (`release/0.8.0-alpha-gpui-rc.1/` with `MANIFEST.sha256`), practical `UI_GPUI/README.md` developer guide, disposable `test/build/` cleanup, final audit reconciliation, commit & push.
-- **Active Authorization**: Standing autonomous authorization to execute CANOPY 0–7 and commit/push each completed numbered parent phase to `origin/feature/ui-gpui-migration`.
-- **Current Test Baseline**: `protocol` 34/34 pass; `tests/firmware-host` 142/142 pass; `UI` `bun test` 189/189 pass; `UI/src-tauri` blocked by host Cargo cache `brotli-8.0.4` (`ISS-0046`, does not affect `UI_GPUI`); physical ESP32 hardware tests pending bench hardware.
-- **Key Entry Points for Resume**:
-  - [audit/README.md](../README.md)
-  - [CANOPY_PHASE_PLAN.md](canopy/CANOPY_PHASE_PLAN.md)
-  - [LEGACY_FEATURE_MATRIX.md](canopy/LEGACY_FEATURE_MATRIX.md)
-  - [GPUI_API_REFERENCES.md](canopy/GPUI_API_REFERENCES.md)
-  - [GIT_CHECKPOINTS.md](canopy/GIT_CHECKPOINTS.md)
+- **Protected Read-Only Paths Verified Untouched**: `UI/`, `Firmware_Templates/`, `protocol/` (`git diff b4911cee..HEAD` = 0 lines)
+- **Verified Local Release Candidate**: `release/0.8.0-alpha-gpui-rc.1/` (`pinora-studio.exe` `29,095,936` bytes, SHA-256 `b9daf9fc4c692e0c82f580957f636bbf52939d1e14ef72960593f73f219de03d`, `5/5` manifest hashes verified, staged RC smoke exit `0`; executable kept local via `release/.gitignore`, metadata & manifest tracked in Git; **NOT published, NOT tagged, NOT merged to `main`**)
+- **Final Automated Verification**:
+  - `UI_GPUI/` debug & release tests: **58/58 passed, 0 failed** (44 unit + 14 integration incl. 120 golden wire vectors, Wi-Fi loopback auth, 14-module simulated session, 100k bounded log rollover, headless GPUI Dashboard/Logs/LiDAR/hardening workflows)
+  - Release LiDAR 32,761-cell sweep benchmark: **`31.07 ms` ingest / `0.11 ms` grid rebuild / `5.4×` quad reduction / `191 KiB` RAM**
+  - `cargo fmt --check` (0 diffs), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings), `0` production `.unwrap()`/`.expect()`/`#[allow]`/`unsafe`/`TODO` across `44` files (`14,583` lines)
+  - `pinora-protocol` re-audit: **34/34 pass**; `tests/firmware-host` re-audit: **142/142 pass**
+  - Live Windows Direct3D 11.1 graphical smoke: `test/runs/canopy-2026-12-03/dashboard-live.png` + `SMOKE_SUMMARY.md`
+- **Remaining Manual / Maintainer Actions (Requires Physical Hardware or Explicit Authorization)**:
+  1. **Physical ESP32 Hardware Bench Pass (`ISS-0046`)**: Follow the checklist in `UI_GPUI/README.md` with an attached ESP32 to verify live USB Serial provisioning (`ProvisionKey`/`ClearKey`), paired Bluetooth Classic SPP (`Pinora Dev ESP32`), live ESP32 Wi-Fi TCP (`PINORA-AUTH`), and a physical VL53L1X + pan/tilt servo LiDAR sweep.
+  2. **Optional Host Cargo Cache Repair (`ISS-0046`)**: If running legacy `UI/src-tauri` Cargo tests locally, clear/re-download the corrupt `%USERPROFILE%\.cargo\registry\src\*\brotli-8.0.4` cache directory (does not affect `UI_GPUI/`).
+  3. **Release Promotion / Merge Decision**: Review `feature/ui-gpui-migration` and `release/0.8.0-alpha-gpui-rc.1/` before authorizing any merge to `main`, Git tag, or external release publication.
+- **Key Entry Points**:
+  - [UI_GPUI/README.md](../../UI_GPUI/README.md) — Developer, build, test, maintenance & hardware bench guide
+  - [release/0.8.0-alpha-gpui-rc.1/RELEASE_NOTES.md](../../release/0.8.0-alpha-gpui-rc.1/RELEASE_NOTES.md) — Local release candidate notes & manifest
+  - [audit/README.md](../README.md) — Master control root & reconciled issue counts
+  - [LEGACY_FEATURE_MATRIX.md](canopy/LEGACY_FEATURE_MATRIX.md) — Complete parity matrix (`FEAT-01`–`FEAT-21`)
+  - [GIT_CHECKPOINTS.md](canopy/GIT_CHECKPOINTS.md) — Parent-phase commits & remote sync ledger
 
 ---
 

@@ -1,41 +1,212 @@
 # Pinora Studio (`UI_GPUI/`)
 
-Native Rust desktop application for Pinora ESP32 hardware, built with **GPUI Kit (`0.11.0`)** and linked directly to the shared **`pinora-protocol`** crate (`../protocol`).
+Native Rust desktop application for Pinora ESP32 hardware workspaces, built directly on **GPUI Kit (`0.11.0`)** and linked in-process to the shared **`pinora-protocol`** crate (`../protocol`, protocol wire version `2`).
 
-> **Status**: Active Operation CANOPY migration (see [audit/README.md](../audit/README.md)). Legacy `UI/` remains preserved in place.
+> **Legacy preservation**: The original React + Tauri frontend in `UI/` remains completely unmodified alongside `UI_GPUI/`. Both applications target the same `pinora-protocol` wire contract (`v2`) and firmware transports (`USB Serial`, `Bluetooth Classic SPP`, and `Wi-Fi TCP`).
 
-## Prerequisites (Windows)
+---
 
-- Rust stable toolchain (`rustc 1.99+`, `x86_64-pc-windows-msvc`) with `rustfmt` and `clippy`.
-- Windows 10/11 with DirectX graphics support for live GUI runs.
-- Optional: Paired ESP32 running `Firmware_Templates` (`Pinora Dev ESP32` / `Pinora SPP`, Wi-Fi TCP, or USB CP210x serial).
+## Prerequisites
 
-## Build, Run, and Test
+- **OS**: Windows 10/11 (`x86_64-pc-windows-msvc`) with Direct3D 11.1+ GPU support (tested on `Intel(R) UHD Graphics`, Direct3D 11.1, DirectWrite).
+- **Rust toolchain**: `rustc` / `cargo` supporting **Rust Edition 2024** (verified on `rustc 1.99.1`, `cargo 1.99.1`).
+- **MSVC Build Tools**: Visual Studio C++ Build Tools (required by `gpui-kit` / `windows` crates).
+- **No Node.js, Bun, Tauri CLI, or WebView2 required.**
 
-All commands run from the repository root (or inside `UI_GPUI/` without `--manifest-path`):
+---
+
+## Build, Run, and Validate
+
+All Cargo commands run from the repository root (`c:\Dev\Pinora\Pinora_Templat`) or from inside `UI_GPUI/`. To keep intermediate build artifacts out of the crate tree during diagnostics, pass an isolated `CARGO_TARGET_DIR`:
 
 ```powershell
-# Check formatting
-cargo fmt --manifest-path UI_GPUI/Cargo.toml -- --check
+# Run in development mode
+cargo run --manifest-path UI_GPUI/Cargo.toml --locked
 
-# Type-check all targets
-cargo check --manifest-path UI_GPUI/Cargo.toml --all-targets
-
-# Run unit & headless GPUI UI integration tests
-cargo test --manifest-path UI_GPUI/Cargo.toml
-
-# Run Clippy with warnings denied
-cargo clippy --manifest-path UI_GPUI/Cargo.toml --all-targets -- -D warnings
-
-# Launch Pinora Studio natively
-cargo run --manifest-path UI_GPUI/Cargo.toml
-
-# Optimized release build
+# Build optimized release executable
 cargo build --manifest-path UI_GPUI/Cargo.toml --release --locked
+
+# Run all 58 unit, protocol-compat, headless GPUI, hardening, and LiDAR benchmark tests
+cargo test --manifest-path UI_GPUI/Cargo.toml --locked
+
+# Run the full suite in release mode + print the 32,761-cell LiDAR sweep benchmark
+cargo test --manifest-path UI_GPUI/Cargo.toml --release --locked
+cargo test --manifest-path UI_GPUI/Cargo.toml --release --locked --test lidar_viz_and_bench full_181x181 -- --nocapture
+
+# Format check & strict Clippy (zero warnings across all targets)
+cargo fmt --manifest-path UI_GPUI/Cargo.toml -- --check
+cargo clippy --manifest-path UI_GPUI/Cargo.toml --all-targets --locked -- -D warnings
+
+# Non-interactive Windows Direct3D 11.1 launch smoke check (auto-exits cleanly after 1.5 s)
+$env:PINORA_SMOKE_EXIT_MS = "1500"
+cargo run --manifest-path UI_GPUI/Cargo.toml --locked
 ```
 
-*(Note: `protocol/build.rs` automatically falls back to `protocol/src/wifi_config.example.rs` if the git-ignored local `protocol/src/wifi_config.rs` is absent.)*
+---
 
-## Architecture & Developer Guide
+## Architecture & Data Ownership
 
-See [CANOPY_ARCHITECTURE.md](../audit/documentation/canopy/CANOPY_ARCHITECTURE.md) and [GPUI_API_REFERENCES.md](../audit/documentation/canopy/GPUI_API_REFERENCES.md). This README will expand through Phases 2–7 with concrete code walkthroughs from the completed application.
+`UI_GPUI/` eliminates the legacy TypeScript/Zod/Tauri IPC bridge and drives every view from a single authoritative GPUI entity (`Entity<AppState>`):
+
+```text
+USB Serial / Bluetooth SPP / Wi-Fi TCP / MockTransport
+    │  (8 KiB LineFramer + single-pass line_classifier + AuthLink HMAC v2)
+    ▼
+services::session::SessionManager   (generation-tagged lifecycle + background I/O)
+    │  typed SessionEvent channel (16 ms batched drain into GPUI foreground)
+    ▼
+state::AppState                     (single Entity<AppState> source of truth)
+ ├── state::registry::ModuleRegistry  (insertion-ordered 9 module families + parent_id LiDAR link)
+ ├── state::logs::{LogHistory, ConsoleHistory}  (5,000 bounded protocol entries + 2,000 console lines)
+ ├── state::auth::AuthStatus          (can_send_commands + describe_auth)
+ └── command_queue: VecDeque<IncomingCommand>   (strictly FIFO outbound dispatch)
+    │
+    ▼  cx.observe(&app_state)
+app::AppShell (Sidebar + Header + StatusBar + Shortcuts)
+ ├── pages::dashboard::DashboardPage  (Transport, ESP32 Stats, Security, 8 Module Families)
+ ├── pages::lidar::LidarPage          (181×181 GPU canvas heatmap, ROI, zoom/pan, child servos/VL53L1X)
+ ├── pages::logs::LogsPage            (v_virtual_list Protocol Traffic + Device Console + JSON Export)
+ └── pages::settings::SettingsPage    (System/Light/Dark + 5 Palettes, Defaults, Paired Devices)
+```
+
+### Key Module Directory Map
+
+| Path | Responsibility |
+|---|---|
+| `src/main.rs` | Native window bootstrap, `AllAssets` registration, `PINORA_SMOKE_EXIT_MS` smoke harness |
+| `src/app/` | `AppShell` (`Sidebar`, header breadcrumb & quick theme controls, `StatusBar`, shortcuts `Ctrl+1..4`, `Ctrl+,`, `Ctrl+B`, `Ctrl+Shift+T`) |
+| `src/theme/` | Centralized two-axis theme engine: `AppearanceMode::{System, Light, Dark}` × 5 `ColorPalette`s (`PinoraSage` default) applied via `Theme::update` |
+| `src/settings/` | Atomic JSON settings persistence (`%APPDATA%\PinoraStudio\settings.json`) with corrupt-file fallback |
+| `src/services/` | Native transports (`serial_transport`, `bluetooth_ports`, `wifi_transport`, `mock_transport`), `auth_link`, `device_keys` (atomic save + read-only first-run import from `%APPDATA%\com.owner.ui\device-keys.json`), `line_classifier`, `session` |
+| `src/state/` | `Entity<AppState>`, `ModuleRegistry`, `LogHistory` / `ConsoleHistory`, `auth` |
+| `src/components/` | `TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom GPUI `PivotSlider`, `StepperDial`, and all 8 Dashboard module views under `components/modules/` |
+| `src/lidar/` | Pure 181×181 angular geometry (`pivot = 90 - grid`), 40-band cyan→violet HSL color scale, horizontal `RangeRun` compression, fixed-buffer `RangeGrid` (`191 KiB`), and native GPU `canvas` `LidarViewport` |
+| `src/pages/` | `DashboardPage`, `LidarPage`, `LogsPage`, `SettingsPage` |
+| `tests/` | `protocol_compat.rs` (120 golden wire vectors), `session_lifecycle.rs`, `ui_smoke.rs`, `dashboard_and_logs_ui.rs`, `lidar_viz_and_bench.rs`, `integration_hardening.rs` |
+
+---
+
+## Shared Protocol Integration (`pinora-protocol`)
+
+`UI_GPUI/Cargo.toml` links directly to `../protocol` with the `auth` feature enabled—no duplicated wire structs, schemas, or manual JSON parsers:
+
+```toml
+[dependencies]
+pinora-protocol = { path = "../protocol", features = ["auth"] }
+```
+
+- Wire contract parity is automatically verified against all **120 canonical golden vectors** in `protocol/tests/golden/wire_format.txt` via `UI_GPUI/tests/protocol_compat.rs`.
+- Outbound commands pass through `AppState`'s strictly FIFO `command_queue` (`pump_next_command`) so multi-step command sequences (such as LiDAR `Roi` → `SetStep` → `StartScan`) and HMAC sequence numbers are never reordered.
+- Protocol v2 authentication (`AuthLink`) enforces USB-only key provisioning (`ProvisionKey` / `ClearKey`), rejects radio-link key mutations, and never logs raw shared secrets.
+
+---
+
+## Offline Verification: Simulated ESP32 Mode
+
+To test every view and control without attached ESP32 hardware:
+
+1. Open **Dashboard → Transport** and select **Simulated** (clearly badged `Simulated` in the header, sidebar footer, status bar, and LiDAR workspace).
+2. Click **Connect**. `MockTransport` executes real `pinora_protocol::auth::DeviceSession` HMAC handshakes and `LineFramer` serialization for a 14-module board covering all 9 desktop module families (including chunked serpentine 181×181 LiDAR sweeps).
+3. Exercise LED brightness/toggles, Servo pivot sliders & limits, Stepper multi-turn dial & origin homing, Rangefinder controls, RFID read/write mode, IMU/Button/Remote telemetry, LiDAR ROI selection & scans, and virtualized Logs & Console export.
+
+---
+
+## Developer Maintenance Guides
+
+### 1. Adding a New Color Palette
+
+Palettes are centralized in `UI_GPUI/src/theme/palettes.rs`. Every component consumes semantic tokens through `cx.theme()`, so adding a palette requires zero per-view color edits:
+
+1. Add a variant to `ColorPalette`, include it in `ColorPalette::ALL`, and add its `id()`, `label()`, `description()`, and `swatch()` entries in `src/theme/palettes.rs`:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorPalette {
+    #[default]
+    PinoraSage,
+    CanopyMoss,
+    SlateBlueprint,
+    AmberLab,
+    CobaltTelemetry,
+    // 1. Add your new palette variant here
+}
+```
+
+2. Return light and dark `PaletteTokens` for your variant in `ColorPalette::tokens(&self, mode: ThemeMode)`.
+3. Run `cargo test --manifest-path UI_GPUI/Cargo.toml --locked` — Settings palette cards, header quick controls, and JSON settings round-trip tests pick up `ColorPalette::ALL` automatically.
+
+### 2. Adding a Page & Route
+
+Routes are enumerated in `UI_GPUI/src/app/mod.rs` (`Route`) and composed by `AppShell` (`UI_GPUI/src/app/shell.rs`). Retaining heavy pages as persistent `Entity<Page>` fields inside `AppShell` preserves scroll positions, open drafts, and canvas caches when switching routes:
+
+```rust
+pub struct AppShell {
+    active_route: Route,
+    state: Entity<AppState>,
+    dashboard: Entity<DashboardPage>,
+    lidar: Entity<LidarPage>,
+    logs: Entity<LogsPage>,
+    focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+```
+
+To add a new page:
+1. Add a variant to `Route` (and optional shortcut action) in `src/app/mod.rs`.
+2. Add the page renderer or `Entity<MyPage>` in `src/pages/<name>.rs` and wire it into `AppShell`'s sidebar menu and active-route match arm in `src/app/shell.rs`.
+
+### 3. Creating a Stateful Component, Subscribing & Dispatching a Device Action
+
+Keep persistent widget handles (`SliderState`, `InputState`, `FocusHandle`) and `Subscription`s in the component constructor—never recreate them inside `render()`. `UI_GPUI/src/components/modules/led.rs` shows the canonical pattern used across Pinora's module cards:
+
+```rust
+let sub_slider = cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| match event {
+    SliderEvent::Change(val) => {
+        this.dragging = true;
+        this.draft = val.end().round().clamp(0.0, 100.0) as u32;
+        cx.notify();
+    }
+    SliderEvent::Release(val) => {
+        this.dragging = false;
+        let level = val.end().round().clamp(0.0, 100.0) as u32;
+        this.draft = level;
+        this.send_brightness(level, cx);
+    }
+});
+let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+```
+
+Dispatching an outbound hardware command updates `Entity<AppState>` through its strictly FIFO `send_command` queue using shared `pinora_protocol` types directly:
+
+```rust
+self.state.update(cx, |s, cx| {
+    s.send_command(
+        IncomingCommand {
+            id,
+            command: ModuleCommand::Led(LedCommandPayload::SetState { state: level }),
+        },
+        cx,
+    );
+});
+```
+
+### 4. Adding a New Hardware Module Family
+
+When `pinora-protocol` gains a new `ModuleType`, `ModuleEvent`, and `IncomingCommand`:
+
+1. **State (`src/state/registry.rs`)**: Add a `<New>State` struct and a `ModuleState::<New>(<New>State)` variant, construct it on `Registration`, and update it inside `ModuleRegistry::apply_event`.
+2. **View (`src/components/modules/<name>.rs`)**: Build a stateless renderer (like `button.rs` / `remote_receiver.rs`) or a stateful GPUI view entity (like `led.rs` / `servo.rs`) wrapped in `components::module_card::ModuleCard` and respecting `AppState::can_send_commands()`.
+3. **Dashboard routing (`src/pages/dashboard.rs`)**: Register stateful cards in `StatefulModuleView` / `sync_module_views` and dispatch rendering in `DashboardPage::render`.
+4. **Tests**: Add unit tests in `registry.rs` / `<name>.rs` and extend `MockTransport` (`src/services/mock_transport.rs`) if simulated coverage is desired.
+
+---
+
+## Hardware Verification Checklist (Manual Bench Pass)
+
+Automated tests (`58/58`) and live Windows Direct3D 11.1 graphical smoke runs (`test/runs/canopy-2026-12-03/dashboard-live.png`) are verified on the host. Physical ESP32 bench verification remains **pending attached hardware** (`ISS-0046`):
+
+- [ ] **USB Serial + Key Provisioning**: Connect ESP32 via USB COM port at `115200` baud; confirm `ESP32 statistics` populates (`PROTOCOL_VERSION = 2`), click **Pair device (USB)** (`ProvisionKey`), confirm `Authenticated`, toggle an LED, and test **Clear key (USB)**.
+- [ ] **Bluetooth Classic SPP**: Pair `Pinora Dev ESP32` in Windows Bluetooth settings; verify the outgoing SPP port (e.g., `COM7`) appears under **Bluetooth SPP**, connect without reset pulse, confirm mutual HMAC `Authenticated` state, and verify radio-link key provisioning remains blocked.
+- [ ] **Wi-Fi TCP Listener**: Start the Wi-Fi listener on port `7878` (`0.0.0.0` or LAN IP), connect ESP32 using `PINORA-AUTH 1 <DEV_TOKEN>`, verify `Listening → Connected` transition, HMAC session establishment, and clean **Stop listener**.
+- [ ] **Physical LiDAR Sweep**: Open **LiDAR**, verify `servo_x`, `servo_y`, and `rangefinder` child modules resolve via `parent_id`, set a bounded ROI and step, run **Start scan**, observe real-time heatmap accumulation, and verify **Stop scan** + mid-scan disconnect recovery.

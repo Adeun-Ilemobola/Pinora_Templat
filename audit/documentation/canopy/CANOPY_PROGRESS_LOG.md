@@ -60,3 +60,21 @@
 - Executed real Windows Direct3D 11.1 graphical runtime smoke run (`Intel(R) UHD Graphics`, `1296×859` `"Pinora Studio"` window, exit `0`, zero missing Lucide assets, live Windows Bluetooth SPP discovery showing host paired port `COM7`), captured & visually verified `test/runs/canopy-2026-12-03/dashboard-live.png`, and documented evidence in `test/runs/canopy-2026-12-03/SMOKE_SUMMARY.md`.
 - Verified: `cargo fmt --check` (0), `cargo test --locked` (**58/58 passed, 0 failed**), `cargo clippy --all-targets --locked -- -D warnings` (0 warnings).
 - Phase 6 technical gate: **PASS**. Committing & pushing Phase 6 checkpoint, then proceeding to CANOPY 7.
+
+## 2026-12-03 — CANOPY 7: Independent Final Re-Audit, Verified Local RC, `UI_GPUI/README.md` & Cleanup
+- Committed & pushed CANOPY 6 to `origin/feature/ui-gpui-migration` (`ec42248ba061fa1af1b9ffc1de08d43fdccb5103`).
+- Executed independent final diff, version, protocol, and hygiene re-audit:
+  - `git diff b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a..HEAD -- UI/ protocol/ Firmware_Templates/`: **0 lines changed** (protected paths 100% intact; pre-existing uncommitted user edits in `Firmware_Templates/` untouched).
+  - Version authority sync: **`0.8.0-alpha`** verified across all 7 manifests (`pinora.toml`, `protocol/Cargo.toml`, `UI/package.json`, `UI/src-tauri/Cargo.toml`, `Firmware_Templates/Cargo.toml`, `tests/hardware-probe/Cargo.toml`, `UI_GPUI/Cargo.toml`).
+  - Re-verified `pinora-protocol` (`--all-features`, **34/34 pass**) and `tests/firmware-host` (`--locked`, **142/142 pass**).
+  - Independent production source hygiene scan across `UI_GPUI/src/` (`44` files / `14,583` lines; plus `6` integration test files / `1,123` lines): **`0` `.unwrap()`, `0` `.expect()`, `0` `#[allow(...)]`, `0` `unsafe`, `0` `TODO`/`FIXME`**.
+- Built & verified optimized Windows release executable:
+  - `cargo build --manifest-path UI_GPUI/Cargo.toml --release --locked`: exit `0` (`pinora-studio.exe` = `29,095,936` bytes / `27.75 MiB`).
+  - `cargo test --manifest-path UI_GPUI/Cargo.toml --release --locked`: **58/58 passed, 0 failed**.
+  - Release LiDAR 32,761-cell (328-chunk) benchmark: **`ingest = 31.07 ms`**, **`grid_rebuild = 0.11 ms`** (>9,000 rebuilds/sec), **`6,079` runs (`5.4×` quad reduction)**, **`191 KiB`** heap.
+  - `cargo fmt --check` (0) & `cargo clippy --all-targets --locked -- -D warnings` (0 warnings).
+- Assembled & independently verified local release candidate `release/0.8.0-alpha-gpui-rc.1/` (`artifacts/pinora-studio.exe` retained locally via `release/.gitignore`; `RELEASE_NOTES.md`, `BUILD_REPORT.md`, `TEST_REPORT.md`, `SOURCE_REVISION.txt`, and `MANIFEST.sha256` tracked in Git; **5/5 SHA-256 hashes verified**; staged RC executable smoke exit `0`). No publication, Git tag push, or merge to `main` performed.
+- Authored comprehensive developer & maintenance guide at `UI_GPUI/README.md` with real verified code snippets (`ColorPalette`, `AppShell`, `LedCard`, `AppState::send_command`) and explicit manual ESP32 hardware bench checklist.
+- Cleaned disposable Cargo build caches under `test/build/canopy*`, reclaiming **`16.53 GiB`** (`17,745,806,977` bytes) while retaining `test/runs/canopy-2026-12-03/` and prior `test/build/ui-audit-2026-11-05/`.
+- Reconciled all authoritative audit indices, parity matrix (`FEAT-01`–`FEAT-21`), requirements (`REQ-C001`–`REQ-C020`), issues (`ISS-0001`–`ISS-0046`), release status, cleanup log, and handoff.
+- Phase 7 technical gate: **PASS**. Operation CANOPY complete; committing & pushing final Phase 7 checkpoint to `origin/feature/ui-gpui-migration`.

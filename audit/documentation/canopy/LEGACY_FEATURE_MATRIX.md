@@ -3,7 +3,7 @@
 - **Operation ID**: `CANOPY-2026-12-03`
 - **Legacy Reference**: `UI/` (React 19 + Vite 8 + Tailwind 4 + Zustand 5 + Zod 4 + Tauri 2)
 - **Target Application**: `UI_GPUI/` (Native Rust + `gpui-kit 0.11.0` + `pinora-protocol`)
-- **Last Updated**: `2026-12-03` (Post-CANOPY 6)
+- **Last Updated**: `2026-12-03` (Final — Post-CANOPY 7 Re-Audit; all 21 rows reconciled & verified in debug + release)
 
 | Feature ID | Legacy path/symbol | User workflow | Current implementation status | Protocol/firmware contract | GPUI destination | Retain / Improve / Defer | Acceptance test | Actual verification status |
 |---|---|---|---|---|---|---|---|---|

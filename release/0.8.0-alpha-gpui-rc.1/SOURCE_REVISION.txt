@@ -1,0 +1,12 @@
+Operation: CANOPY (CANOPY-2026-12-03)
+Release Candidate: 0.8.0-alpha-gpui-rc.1
+Package Version: pinora-studio 0.8.0-alpha (protocol wire version 2)
+Branch: feature/ui-gpui-migration
+Base Main Commit: b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a
+Source Commit (Built Binary): ec42248ba061fa1af1b9ffc1de08d43fdccb5103
+Remote Origin: https://github.com/Adeun-Ilemobola/Pinora_Templat.git
+Target Triple: x86_64-pc-windows-msvc
+Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) / cargo 1.99.1 (5f94df478 2026-08-27)
+GPUI Kit Version: gpui-kit 0.11.0 (locked in UI_GPUI/Cargo.lock)
+Protected Paths Modified: NONE (UI/, Firmware_Templates/, protocol/ verified 0 lines diff)
+Release Policy: Verified local candidate only — NOT published, NOT tagged, NOT merged to main

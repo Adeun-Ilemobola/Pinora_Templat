@@ -10,9 +10,9 @@
 - **Migration Branch / Base**: `feature/ui-gpui-migration` based on `main` @ `b4911cee6fb36bb2b2806b9d0b4caa6def2ab93a`
 - **Target Application**: `UI_GPUI/` (Native Rust + `gpui-kit 0.11.0` + shared `pinora-protocol`)
 - **Protected Read-Only Paths**: `UI/`, `Firmware_Templates/`, `protocol/` (plus pre-existing uncommitted user changes in `Firmware_Templates/` preserved untouched)
-- **Current Status**: **CANOPY 6 COMPLETE (Gate Passed)** — Next Parent Phase: **CANOPY 7 (Independent Final Re-Audit, Release Candidate, `UI_GPUI/README.md` & Cleanup)**
-- **Source Version / Candidate**: `0.8.0-alpha` (no RC built yet; planned local RC `release/0.8.0-alpha-gpui-rc.1/` at CANOPY 7)
-- **Cleanup State**: Isolated diagnostic builds under `test/build/canopy*` (git-ignored); see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
+- **Current Status**: **OPERATION CANOPY COMPLETE (Phases CANOPY 0–7 Executed & Verified)** — Local RC `release/0.8.0-alpha-gpui-rc.1/` assembled & hash-verified; physical ESP32 hardware bench checks pending (`ISS-0046`)
+- **Source Version / Candidate**: `0.8.0-alpha` / Verified local candidate `release/0.8.0-alpha-gpui-rc.1/` (`5/5` SHA-256 verified, staged RC smoke exit `0`; NOT published, NOT tagged, NOT merged to `main`)
+- **Cleanup State**: All disposable `test/build/canopy*` Cargo build caches removed (`16.53 GiB` reclaimed); Phase 6 live smoke evidence retained under `test/runs/canopy-2026-12-03/`; see [CANOPY_CLEANUP_LOG.md](documentation/canopy/CANOPY_CLEANUP_LOG.md)
 
 ### Operation CANOPY Issue Summary (`ISS-0042`–`ISS-0046`)
 
@@ -28,7 +28,7 @@
 
 - [LEGACY_FEATURE_MATRIX.md](documentation/canopy/LEGACY_FEATURE_MATRIX.md) — Complete legacy-to-GPUI parity matrix (`FEAT-01`–`FEAT-21`)
 - [PROTOCOL_INTEGRATION.md](documentation/canopy/PROTOCOL_INTEGRATION.md) — Shared `pinora-protocol` Cargo integration, wire contracts, transports & auth
-- [GPUI_API_REFERENCES.md](documentation/canopy/GPUI_API_REFERENCES.md) — Verified `gpui-kit 0.12.0` / `gpui-component 0.12.0` / `gpui-pre =0.3.15` APIs & patterns
+- [GPUI_API_REFERENCES.md](documentation/canopy/GPUI_API_REFERENCES.md) — Verified `gpui-kit 0.11.0` (`gpui-pre =0.3.14`, `gpui-component 0.11.0`, `gpui-kit-assets 0.11.0`) APIs & patterns (`DEC-C09`)
 - [THEME_DESIGN.md](documentation/canopy/THEME_DESIGN.md) — Multi-theme system (System/Light/Dark + 5 palettes, **Pinora Sage** default)
 - [LIDAR_VISUALIZATION.md](documentation/canopy/LIDAR_VISUALIZATION.md) — 2D 181×181 angular heatmap, coordinate math, GPU `canvas` architecture & benchmark plan
 - [GIT_CHECKPOINTS.md](documentation/canopy/GIT_CHECKPOINTS.md) — Branch strategy, preserved dirty files, and parent-phase GitHub checkpoints
