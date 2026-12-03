@@ -27,10 +27,9 @@ use crate::{
     app::{CycleAppearance, GoDashboard, GoLidar, GoLogs, GoSettings, Route, ToggleSidebar},
     pages::{
         dashboard::DashboardPage,
+        lidar::LidarPage,
         logs::LogsPage,
-        page_header,
         settings::{SettingsCallbacks, render_settings_page},
-        workspace_placeholder_card,
     },
     services::device_keys::DeviceKeys,
     settings::{AppSettings, SettingsStore, TransportKind},
@@ -44,6 +43,7 @@ pub struct AppShell {
     active_route: Route,
     state: Entity<AppState>,
     dashboard: Entity<DashboardPage>,
+    lidar: Entity<LidarPage>,
     logs: Entity<LogsPage>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -69,6 +69,7 @@ impl AppShell {
         apply_theme(appearance, palette, Some(window), cx);
 
         let dashboard = cx.new(|cx| DashboardPage::new(state.clone(), window, cx));
+        let lidar = cx.new(|cx| LidarPage::new(state.clone(), window, cx));
         let logs = cx.new(|cx| LogsPage::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         let appearance_sub = window.observe_window_appearance(|window, cx| {
@@ -83,6 +84,7 @@ impl AppShell {
             active_route: Route::Dashboard,
             state,
             dashboard,
+            lidar,
             logs,
             focus_handle,
             _subscriptions: vec![appearance_sub, state_sub],
@@ -423,24 +425,7 @@ impl AppShell {
     fn render_active_page(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         match self.active_route {
             Route::Dashboard => self.dashboard.clone().into_any_element(),
-            Route::Lidar => v_flex()
-                .w_full()
-                .gap_6()
-                .child(page_header(
-                    "Spatial workspace",
-                    "LiDAR",
-                    "Scan coverage, inspect range samples, and configure the region of interest.",
-                    None,
-                    cx,
-                ))
-                .child(workspace_placeholder_card(
-                    IconName::Radar,
-                    "Ready for a new perspective",
-                    "No LiDAR has registered. Native 181×181 angular range heatmap, ROI selection, and pan/tilt controls connect in Phase 5.",
-                    "CANOPY Phase 4 · LiDAR viewport lands in Phase 5",
-                    cx,
-                ))
-                .into_any_element(),
+            Route::Lidar => self.lidar.clone().into_any_element(),
             Route::Logs => self.logs.clone().into_any_element(),
             Route::Settings => {
                 let entity = cx.entity().downgrade();
@@ -493,17 +478,23 @@ impl AppShell {
                                 cx.notify();
                             });
                         }),
-                        on_simulation_toggle: std::rc::Rc::new(move |enabled: bool, _window, cx| {
-                            let _ = e6.update(cx, |this, cx| {
-                                this.mutate_settings(cx, |s| s.enable_simulation_mode = enabled);
-                                cx.notify();
-                            });
-                        }),
-                        on_forget_device: std::rc::Rc::new(move |device_id: String, _window, cx| {
-                            state_for_forget.update(cx, |st, cx| {
-                                st.forget_device_key(device_id, cx);
-                            });
-                        }),
+                        on_simulation_toggle: std::rc::Rc::new(
+                            move |enabled: bool, _window, cx| {
+                                let _ = e6.update(cx, |this, cx| {
+                                    this.mutate_settings(cx, |s| {
+                                        s.enable_simulation_mode = enabled
+                                    });
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                        on_forget_device: std::rc::Rc::new(
+                            move |device_id: String, _window, cx| {
+                                state_for_forget.update(cx, |st, cx| {
+                                    st.forget_device_key(device_id, cx);
+                                });
+                            },
+                        ),
                     },
                     cx,
                 )

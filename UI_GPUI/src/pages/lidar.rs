@@ -1,0 +1,826 @@
+//! Dedicated LiDAR Spatial Workspace page (`LidarPage`).
+//!
+//! Resolves child modules by `parent_id == lidar.id` first (falling back to
+//! `servo_x` / `servo_y` / `rangefinder` lookup names, completing `ISS-0045`),
+//! renders `PartialLidarNotice` when children are incomplete, hosts the native
+//! GPU [`LidarViewport`], ROI & scan-step controls, coalesced X/Y child servo
+//! [`PivotSlider`]s, and child rangefinder telemetry.
+
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window,
+    assets::IconName,
+    component::{
+        ActiveTheme as _, Disableable as _, Icon, StyledExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        input::{Input, InputEvent, InputState},
+        switch::Switch,
+        tag::Tag,
+        v_flex,
+    },
+    div, px,
+};
+use pinora_protocol::{IncomingCommand, LidarCommandPayload, ModuleCommand, Point, ScanState};
+
+use crate::components::pivot_slider::{PivotGeometry, PivotSlider, PivotSliderEvent};
+use crate::lidar::geometry::{Roi, normalize_roi, valid_roi, valid_scan_step};
+use crate::lidar::viewport::{LidarViewport, LidarViewportEvent, LidarViewportProps};
+use crate::pages::page_header;
+use crate::state::registry::ModuleState;
+use crate::state::{AppState, ConnectionStatus};
+
+fn parse_i32_strict(raw: &str) -> Option<i32> {
+    raw.trim().parse::<i32>().ok()
+}
+
+fn scan_state_label(state: ScanState) -> &'static str {
+    match state {
+        ScanState::Idol => "Idle",
+        ScanState::Scanning => "Scanning",
+        ScanState::StopScan => "Stopped",
+    }
+}
+
+pub struct LidarPage {
+    state: Entity<AppState>,
+    viewport: Entity<LidarViewport>,
+    servo_x_slider: Entity<PivotSlider>,
+    servo_y_slider: Entity<PivotSlider>,
+    min_x_input: Entity<InputState>,
+    min_y_input: Entity<InputState>,
+    max_x_input: Entity<InputState>,
+    max_y_input: Entity<InputState>,
+    step_input: Entity<InputState>,
+    roi_mode: bool,
+    roi_dirty: bool,
+    last_reported_roi: Option<Roi>,
+    active_lidar_id: Option<String>,
+    servo_x_id: Option<String>,
+    servo_y_id: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl LidarPage {
+    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let viewport = cx.new(LidarViewport::new);
+        let servo_x_slider = cx.new(|cx| {
+            PivotSlider::new(
+                "lidar-servo-x-slider",
+                "X pivot",
+                PivotGeometry::new(-90, 90, 0, 1),
+                0,
+                cx,
+            )
+        });
+        let servo_y_slider = cx.new(|cx| {
+            PivotSlider::new(
+                "lidar-servo-y-slider",
+                "Y pivot",
+                PivotGeometry::new(-90, 90, 0, 1),
+                0,
+                cx,
+            )
+        });
+
+        let min_x_input = cx.new(|cx| InputState::new(window, cx).default_value("-45"));
+        let min_y_input = cx.new(|cx| InputState::new(window, cx).default_value("-30"));
+        let max_x_input = cx.new(|cx| InputState::new(window, cx).default_value("45"));
+        let max_y_input = cx.new(|cx| InputState::new(window, cx).default_value("30"));
+        let step_input = cx.new(|cx| InputState::new(window, cx).default_value("5"));
+
+        let mut subs = Vec::new();
+        subs.push(cx.observe(&state, |_, _, cx| cx.notify()));
+
+        for input in [&min_x_input, &min_y_input, &max_x_input, &max_y_input] {
+            subs.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.roi_dirty = true;
+                    cx.notify();
+                }
+            }));
+        }
+        subs.push(cx.subscribe(&step_input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+
+        subs.push(cx.subscribe_in(
+            &viewport,
+            window,
+            |this, _, event: &LidarViewportEvent, window, cx| match event {
+                LidarViewportEvent::MoveTarget(p) => {
+                    this.send_lidar(LidarCommandPayload::MovePos { p: p.clone() }, cx);
+                }
+                LidarViewportEvent::RoiSelectionStarted => {
+                    this.roi_dirty = true;
+                }
+                LidarViewportEvent::RoiSelected(roi) => {
+                    this.roi_dirty = true;
+                    this.write_roi_inputs(roi, window, cx);
+                    cx.notify();
+                }
+            },
+        ));
+
+        subs.push(
+            cx.subscribe(&servo_x_slider, |this, _, event: &PivotSliderEvent, cx| {
+                if let PivotSliderEvent::Commit(angle) = *event
+                    && let Some(child_id) = this.servo_x_id.clone()
+                {
+                    this.send_lidar(
+                        LidarCommandPayload::ChangeMotorAngle {
+                            id: child_id,
+                            step: angle,
+                        },
+                        cx,
+                    );
+                }
+            }),
+        );
+
+        subs.push(
+            cx.subscribe(&servo_y_slider, |this, _, event: &PivotSliderEvent, cx| {
+                if let PivotSliderEvent::Commit(angle) = *event
+                    && let Some(child_id) = this.servo_y_id.clone()
+                {
+                    this.send_lidar(
+                        LidarCommandPayload::ChangeMotorAngle {
+                            id: child_id,
+                            step: angle,
+                        },
+                        cx,
+                    );
+                }
+            }),
+        );
+
+        Self {
+            state,
+            viewport,
+            servo_x_slider,
+            servo_y_slider,
+            min_x_input,
+            min_y_input,
+            max_x_input,
+            max_y_input,
+            step_input,
+            roi_mode: false,
+            roi_dirty: false,
+            last_reported_roi: None,
+            active_lidar_id: None,
+            servo_x_id: None,
+            servo_y_id: None,
+            _subscriptions: subs,
+        }
+    }
+
+    fn write_roi_inputs(&mut self, roi: &Roi, window: &mut Window, cx: &mut Context<Self>) {
+        self.min_x_input
+            .update(cx, |i, cx| i.set_value(roi.min.x.to_string(), window, cx));
+        self.min_y_input
+            .update(cx, |i, cx| i.set_value(roi.min.y.to_string(), window, cx));
+        self.max_x_input
+            .update(cx, |i, cx| i.set_value(roi.max.x.to_string(), window, cx));
+        self.max_y_input
+            .update(cx, |i, cx| i.set_value(roi.max.y.to_string(), window, cx));
+    }
+
+    fn current_draft_roi(&self, cx: &gpui_kit::App) -> Option<Roi> {
+        let min_x = parse_i32_strict(&self.min_x_input.read(cx).value())?;
+        let min_y = parse_i32_strict(&self.min_y_input.read(cx).value())?;
+        let max_x = parse_i32_strict(&self.max_x_input.read(cx).value())?;
+        let max_y = parse_i32_strict(&self.max_y_input.read(cx).value())?;
+        let roi = Roi {
+            min: Point { x: min_x, y: min_y },
+            max: Point { x: max_x, y: max_y },
+        };
+        valid_roi(&roi).then_some(roi)
+    }
+
+    fn send_lidar(&self, payload: LidarCommandPayload, cx: &mut Context<Self>) {
+        let Some(lidar_id) = self.active_lidar_id.clone() else {
+            return;
+        };
+        self.state.update(cx, |s, cx| {
+            s.send_command(
+                IncomingCommand {
+                    id: lidar_id,
+                    command: ModuleCommand::Lidar(payload),
+                },
+                cx,
+            );
+        });
+    }
+}
+
+impl Render for LidarPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let s = self.state.read(cx);
+        let status = s.status();
+        let connected = status == ConnectionStatus::Connected;
+        let is_simulated = s.is_simulated();
+        let transport_label = s
+            .active_transport()
+            .map(|t| t.label())
+            .unwrap_or("Disconnected");
+        let eligibility = s.command_eligibility();
+        let cmd_error = s.command_error().map(str::to_string);
+
+        // 1. Locate LiDAR and resolve its child modules via parent_id first (with lookup fallback).
+        let Some(lidar_entry) = s.registry().first_lidar().cloned() else {
+            self.active_lidar_id = None;
+            self.servo_x_id = None;
+            self.servo_y_id = None;
+            return v_flex()
+                .w_full()
+                .gap_6()
+                .child(page_header(
+                    "Spatial workspace",
+                    "LiDAR",
+                    "Scan coverage, inspect range samples, and configure the region of interest.",
+                    None,
+                    cx,
+                ))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .p_10()
+                        .gap_3()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.group_box)
+                        .child(
+                            div()
+                                .p_3()
+                                .rounded_full()
+                                .bg(theme.secondary)
+                                .child(
+                                    Icon::new(IconName::Radar)
+                                        .size(px(22.0))
+                                        .text_color(theme.muted_foreground),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(theme.foreground)
+                                .child("Ready for a new perspective"),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(500.0))
+                                .text_center()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child("No LiDAR has registered. Connect to a device with LiDAR enabled (or Simulated ESP32 Mode) to open the 181×181 scan workspace."),
+                        ),
+                )
+                .into_any_element();
+        };
+
+        let ModuleState::Lidar(lidar_state) = lidar_entry.state.clone() else {
+            return div().into_any_element();
+        };
+        let children = s.registry().resolve_lidar_children(&lidar_entry.id);
+        let servo_x = children.servo_x.cloned();
+        let servo_y = children.servo_y.cloned();
+        let rangefinder = children.rangefinder.cloned();
+
+        // 2. PartialLidarNotice if any expected child is missing (`ISS-0007` & `ISS-0045`).
+        let mut missing = Vec::new();
+        if servo_x.is_none() {
+            missing.push("servo_x (Servo)");
+        }
+        if servo_y.is_none() {
+            missing.push("servo_y (Servo)");
+        }
+        if rangefinder.is_none() {
+            missing.push("rangefinder (Rangefinder)");
+        }
+        if !missing.is_empty() {
+            return v_flex()
+                .w_full()
+                .gap_6()
+                .child(page_header(
+                    "Spatial workspace",
+                    "LiDAR",
+                    "Scan coverage, inspect range samples, and configure the region of interest.",
+                    None,
+                    cx,
+                ))
+                .child(
+                    v_flex()
+                        .id("lidar-partial-notice")
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .p_10()
+                        .gap_3()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(theme.warning.opacity(0.6))
+                        .bg(theme.group_box)
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(24.0))
+                                .text_color(theme.warning),
+                        )
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(theme.foreground)
+                                .child("LiDAR registration incomplete"),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(560.0))
+                                .text_center()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "LiDAR ({}) is registered, but expected child modules are missing: {}. Reconnect or trigger rediscovery so all children register.",
+                                    lidar_entry.display_name(),
+                                    missing.join(", ")
+                                )),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        let servo_x = servo_x.expect("checked above");
+        let servo_y = servo_y.expect("checked above");
+        let rangefinder = rangefinder.expect("checked above");
+
+        self.active_lidar_id = Some(lidar_entry.id.clone());
+        self.servo_x_id = Some(servo_x.id.clone());
+        self.servo_y_id = Some(servo_y.id.clone());
+
+        let reported_roi = normalize_roi(&lidar_state.roi_min, &lidar_state.roi_max);
+        if !self.roi_dirty && self.last_reported_roi.as_ref() != Some(&reported_roi) {
+            self.write_roi_inputs(&reported_roi, window, cx);
+            self.last_reported_roi = Some(reported_roi.clone());
+        }
+
+        let scanning = lidar_state.scan_state == ScanState::Scanning;
+        let disabled = !connected || !eligibility.allowed;
+        let local_roi = self.current_draft_roi(cx);
+        let step_val = parse_i32_strict(&self.step_input.read(cx).value());
+        let can_start_scan = !disabled
+            && !scanning
+            && local_roi
+                .as_ref()
+                .zip(step_val)
+                .is_some_and(|(r, st)| valid_scan_step(st, r));
+
+        // Sync viewport & child servo sliders without recreating entities
+        let target_opt = lidar_state
+            .target_reported
+            .then(|| lidar_state.target.clone());
+        self.viewport.update(cx, |vp, cx| {
+            vp.sync_data(
+                LidarViewportProps {
+                    points: &lidar_state.points,
+                    points_revision: lidar_state.points_revision,
+                    roi: local_roi.clone(),
+                    roi_mode: self.roi_mode,
+                    target: target_opt,
+                    disabled: disabled || scanning,
+                },
+                cx,
+            );
+        });
+
+        let sx_angle = match &servo_x.state {
+            ModuleState::Servo(sv) => sv.angle,
+            _ => None,
+        };
+        let sy_angle = match &servo_y.state {
+            ModuleState::Servo(sv) => sv.angle,
+            _ => None,
+        };
+        self.servo_x_slider.update(cx, |sl, cx| {
+            sl.set_disabled(disabled || scanning, cx);
+            if let Some(a) = sx_angle {
+                sl.sync_reported(a, cx);
+            }
+        });
+        self.servo_y_slider.update(cx, |sl, cx| {
+            sl.set_disabled(disabled || scanning, cx);
+            if let Some(a) = sy_angle {
+                sl.sync_reported(a, cx);
+            }
+        });
+
+        let (rf_ranging, rf_mm) = match &rangefinder.state {
+            ModuleState::Rangefinder(r) => (r.is_ranging, r.range_mm),
+            _ => (None, None),
+        };
+        let rf_summary = format!(
+            "Sensor: {} · Last reading: {}",
+            match rf_ranging {
+                Some(true) => "Ranging",
+                Some(false) => "Stopped",
+                None => "Not reported",
+            },
+            rf_mm
+                .map(|m| format!("{m} mm"))
+                .unwrap_or_else(|| "Not reported".into())
+        );
+
+        let status_badge = if !connected {
+            Tag::secondary()
+                .outline()
+                .child("Disconnected · Last reported readings")
+                .into_any_element()
+        } else if is_simulated {
+            Tag::info()
+                .outline()
+                .child(format!("Simulated · {}", lidar_entry.display_name()))
+                .into_any_element()
+        } else {
+            Tag::success()
+                .outline()
+                .child(format!(
+                    "Live ({transport_label}) · {}",
+                    lidar_entry.display_name()
+                ))
+                .into_any_element()
+        };
+
+        let reported_roi_for_reset = reported_roi.clone();
+        let local_roi_for_send = local_roi.clone();
+        let local_roi_for_scan = local_roi.clone();
+
+        let theme = cx.theme();
+        v_flex()
+            .w_full()
+            .gap_5()
+            .child(page_header(
+                "Spatial workspace",
+                "LiDAR",
+                "Scan coverage, inspect 181×181 angular range samples, and configure the region of interest.",
+                Some(status_badge),
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(460.0))
+                            .child(self.viewport.clone()),
+                    )
+                    .child(
+                        v_flex()
+                            .w(px(360.0))
+                            .min_w(px(320.0))
+                            .gap_4()
+                            // ROI configuration card
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .p_5()
+                                    .gap_3()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.group_box)
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(theme.foreground)
+                                            .child("ROI · pivot degrees"),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child("Min X"),
+                                                    )
+                                                    .child(Input::new(&self.min_x_input)),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child("Min Y"),
+                                                    )
+                                                    .child(Input::new(&self.min_y_input)),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child("Max X"),
+                                                    )
+                                                    .child(Input::new(&self.max_x_input)),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child("Max Y"),
+                                                    )
+                                                    .child(Input::new(&self.max_y_input)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(if local_roi.is_some() {
+                                                theme.muted_foreground
+                                            } else {
+                                                theme.danger
+                                            })
+                                            .child(if local_roi.is_some() {
+                                                "−90° to +90° on both axes. Canvas selection and fields share one draft."
+                                            } else {
+                                                "Enter whole pivot angles (−90..90) with minimum ≤ maximum on each axis."
+                                            }),
+                                    ),
+                            )
+                            // Scan controls card
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .p_5()
+                                    .gap_3()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.group_box)
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(theme.foreground)
+                                                    .child("Scan controls"),
+                                            )
+                                            .child(
+                                                Tag::secondary()
+                                                    .outline()
+                                                    .child(scan_state_label(lidar_state.scan_state)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(theme.mono_font_family.clone())
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!(
+                                                "{:.1} s · {} samples",
+                                                lidar_state.scan_time,
+                                                lidar_state.points.len()
+                                            )),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                v_flex()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_medium()
+                                                            .text_color(theme.foreground)
+                                                            .child("ROI selection mode"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.muted_foreground)
+                                                            .child(if self.roi_mode {
+                                                                "Click two corners on map"
+                                                            } else {
+                                                                "Click map to move target"
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                Switch::new("lidar-roi-mode-switch")
+                                                    .checked(self.roi_mode)
+                                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                                        this.roi_mode = *checked;
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("lidar-send-roi")
+                                                    .primary()
+                                                    .flex_1()
+                                                    .label("Send ROI")
+                                                    .disabled(
+                                                        disabled || scanning || local_roi.is_none(),
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if let Some(ref roi) = local_roi_for_send {
+                                                            this.send_lidar(
+                                                                LidarCommandPayload::Roi {
+                                                                    min: roi.min.clone(),
+                                                                    max: roi.max.clone(),
+                                                                },
+                                                                cx,
+                                                            );
+                                                        }
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("lidar-use-reported-roi")
+                                                    .outline()
+                                                    .flex_1()
+                                                    .label("Use reported")
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.roi_dirty = false;
+                                                            this.write_roi_inputs(
+                                                                &reported_roi_for_reset,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                            this.last_reported_roi = Some(
+                                                                reported_roi_for_reset.clone(),
+                                                            );
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.muted_foreground)
+                                                    .child("Scan step · degrees (must divide ROI spans)"),
+                                            )
+                                            .child(Input::new(&self.step_input)),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("lidar-start-scan")
+                                                    .primary()
+                                                    .flex_1()
+                                                    .icon(IconName::Play)
+                                                    .label("Start scan")
+                                                    .disabled(!can_start_scan)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if let (Some(roi), Some(step)) = (
+                                                            local_roi_for_scan.as_ref(),
+                                                            parse_i32_strict(
+                                                                &this.step_input.read(cx).value(),
+                                                            ),
+                                                        ) && valid_scan_step(step, roi)
+                                                        {
+                                                            // FIFO queue guarantees strict Roi -> SetStep -> StartScan order
+                                                            this.send_lidar(
+                                                                LidarCommandPayload::Roi {
+                                                                    min: roi.min.clone(),
+                                                                    max: roi.max.clone(),
+                                                                },
+                                                                cx,
+                                                            );
+                                                            this.send_lidar(
+                                                                LidarCommandPayload::SetStep {
+                                                                    step: step as u32,
+                                                                },
+                                                                cx,
+                                                            );
+                                                            this.send_lidar(
+                                                                LidarCommandPayload::StartScan {},
+                                                                cx,
+                                                            );
+                                                        }
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("lidar-stop-scan")
+                                                    .outline()
+                                                    .flex_1()
+                                                    .icon(IconName::Square)
+                                                    .label("Stop scan")
+                                                    .disabled(disabled)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.send_lidar(
+                                                            LidarCommandPayload::StopScan {},
+                                                            cx,
+                                                        );
+                                                    })),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(rf_summary),
+                                    )
+                                    .children(eligibility.reason.map(|reason| {
+                                        div().text_xs().text_color(theme.warning).child(reason)
+                                    }))
+                                    .children(cmd_error.map(|err| {
+                                        div().text_xs().text_color(theme.danger).child(err)
+                                    })),
+                            ),
+                    ),
+            )
+            // Child motor pivot controls card
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_5()
+                    .gap_4()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.group_box)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child("Motor angles · child servos"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!(
+                                        "{} / {}",
+                                        servo_x.display_name(),
+                                        servo_y.display_name()
+                                    )),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .gap_6()
+                            .child(div().flex_1().min_w(px(260.0)).child(self.servo_x_slider.clone()))
+                            .child(div().flex_1().min_w(px(260.0)).child(self.servo_y_slider.clone())),
+                    ),
+            )
+            .into_any_element()
+    }
+}

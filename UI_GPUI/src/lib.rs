@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod components;
+pub mod lidar;
 pub mod pages;
 pub mod services;
 pub mod settings;
