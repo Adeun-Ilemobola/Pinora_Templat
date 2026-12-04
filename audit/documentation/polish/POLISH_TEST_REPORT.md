@@ -35,3 +35,9 @@ Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No d
 | just check-ui, just build-ui, just run-ui | Format, check, strict Clippy, debug build and timed launch succeeded using the isolated native target directory. |
 | just build-all-only | Protocol, firmware and native builds passed in order on the Windows host. |
 | just build-ui release | Passed with the isolated release target. |
+
+## Phase 2
+
+- `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --test integration_hardening --test ui_smoke` passed all five tests. Verified real headless resize delivery, all route and theme combinations, scaling, keyboard palette activation, and disconnect recovery during a simulated scan.
+- `just check-ui` passed formatting, compile check and strict Clippy. The Windows sandbox copied incremental cache files when hard-link creation was unavailable.
+- The current Windows app rendered all four routes with in-memory simulation and visibly painted LiDAR samples from a simulated scan. See [the visual review](UI_VISUAL_REVIEW.md).

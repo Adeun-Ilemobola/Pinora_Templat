@@ -123,8 +123,9 @@ fn priority_tag(priority: LogPriority) -> AnyElement {
 }
 
 impl Render for LogsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let list_height = (window.viewport_size().height * 0.55).max(px(220.0));
         let (total_protocol, total_console) = {
             let s = self.state.read(cx);
             (s.logs().len(), s.console().len())
@@ -163,7 +164,8 @@ impl Render for LogsPage {
                 let list_box: AnyElement = if visible_count == 0 {
                     v_flex()
                         .w_full()
-                        .h(px(420.0))
+                        .min_h(px(176.0))
+                        .p_6()
                         .items_center()
                         .justify_center()
                         .gap_2()
@@ -188,7 +190,7 @@ impl Render for LogsPage {
                     let view_entity = cx.entity();
                     div()
                         .w_full()
-                        .h(px(480.0))
+                        .h(list_height)
                         .rounded_xl()
                         .border_1()
                         .border_color(theme.border)
@@ -494,7 +496,9 @@ impl Render for LogsPage {
                 let console_box: AnyElement = if total_console == 0 {
                     v_flex()
                         .w_full()
-                        .h(px(420.0))
+                        .min_h(px(176.0))
+                        .p_6()
+                        .text_center()
                         .items_center()
                         .justify_center()
                         .gap_2()
@@ -513,7 +517,7 @@ impl Render for LogsPage {
                     let view_entity = cx.entity();
                     div()
                         .w_full()
-                        .h(px(480.0))
+                        .h(list_height)
                         .rounded_xl()
                         .border_1()
                         .border_color(theme.border)
@@ -576,6 +580,8 @@ impl Render for LogsPage {
                             .w_full()
                             .items_center()
                             .justify_between()
+                            .flex_wrap()
+                            .gap_2()
                             .child(div().text_xs().text_color(theme.muted_foreground).child(
                                 format!(
                                     "{total_console} console lines (newest {CONSOLE_CAPACITY} kept)"
@@ -605,6 +611,7 @@ impl Render for LogsPage {
                 "Virtualized protocol traffic inspection, JSON export, and raw device console output.",
                 Some(
                     h_flex()
+                        .flex_wrap()
                         .gap_2()
                         .child({
                             let btn = Button::new("logs-tab-protocol")

@@ -130,6 +130,13 @@ fn settings_switches_appearance_and_all_five_palettes_live(cx: &mut TestAppConte
     let settings_path = temp_dir.join("settings.json");
 
     let (handle, shell) = open_shell(cx, SettingsStore::load(settings_path.clone()));
+    cx.simulate_window_resize(
+        handle.into(),
+        Size {
+            width: px(1440.0),
+            height: px(900.0),
+        },
+    );
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -142,6 +149,20 @@ fn settings_switches_appearance_and_all_five_palettes_live(cx: &mut TestAppConte
             AppearanceMode::Dark
         );
         assert!(PinoraThemeState::global(cx).resolved_mode.is_dark());
+
+        for _ in 0..24 {
+            window.focus_next(cx);
+            window.render_frame(cx);
+            if window.find("palette-canopy-moss").focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(window.find("palette-canopy-moss").focused(), Some(true));
+        window.press("space", cx);
+        assert_eq!(
+            PinoraThemeState::global(cx).palette,
+            ColorPalette::CanopyMoss
+        );
 
         // Switch across palettes and verify active theme updates live without restart
         for palette in [

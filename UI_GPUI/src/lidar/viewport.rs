@@ -11,8 +11,8 @@ use std::rc::Rc;
 use gpui_kit::{
     App, Bounds, Context, Corners, Edges, EventEmitter, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point as GpuiPoint, Render, ScrollEvent,
-    Styled, Window, canvas,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point as GpuiPoint, Render, Role,
+    ScrollEvent, StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window, canvas,
     component::{
         ActiveTheme as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
@@ -290,8 +290,9 @@ impl Focusable for LidarViewport {
 }
 
 impl Render for LidarViewport {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let map_width = (window.viewport_size().height * 0.65).max(px(260.0));
         let bounds_slot = Rc::clone(&self.canvas_bounds);
         let transform = self.transform;
         let runs: Rc<Vec<_>> = Rc::new(self.grid.runs().to_vec());
@@ -424,12 +425,19 @@ impl Render for LidarViewport {
             .child(
                 div()
                     .id("lidar-heatmap-canvas")
+                    .role(Role::Group)
+                    .aria_label("LiDAR angular scan map")
+                    .test_support()
                     .track_focus(&self.focus_handle)
+                    .tab_stop(true)
                     .w_full()
-                    .h(px(540.0))
+                    .max_w(map_width)
+                    .mx_auto()
+                    .aspect_ratio(1.0)
                     .rounded_lg()
                     .border_1()
                     .border_color(theme.border)
+                    .focus_visible(|style| style.border_color(theme.ring))
                     .bg(map_bg)
                     .overflow_hidden()
                     .cursor(gpui_kit::CursorStyle::Crosshair)

@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, Window,
     assets::IconName,
     component::{
-        ActiveTheme as _, Icon, StyledExt as _,
+        ActiveTheme as _, Icon, Selectable as _, StyledExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         switch::Switch,
@@ -199,62 +199,48 @@ pub fn render_settings_page(
                             let preview = palette.tokens(resolved_mode);
                             let cb = on_palette.clone();
 
-                            v_flex()
-                                .id(format!("palette-{}", palette.id()))
-                                .role(Role::Button)
-                                .test_support()
-                                .aria_label(palette.label())
-                                .w(px(260.0))
+                            Button::new(format!("palette-{}", palette.id()))
+                                .outline()
+                                .selected(selected)
+                                .accessibility_label(palette.label())
+                                .flex_basis(px(220.0))
+                                .flex_grow_1()
+                                .min_w_0()
+                                .max_w(px(340.0))
+                                .h_auto()
                                 .p_4()
-                                .gap_3()
                                 .rounded_lg()
-                                .border_1()
-                                .border_color(if selected {
-                                    theme.primary
-                                } else {
-                                    theme.border
-                                })
-                                .bg(if selected {
-                                    theme.primary.opacity(0.08)
-                                } else {
-                                    theme.background
-                                })
-                                .cursor_pointer()
                                 .on_click(move |_: &ClickEvent, window, cx| {
                                     cb(palette, window, cx);
                                 })
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
+                                    v_flex()
+                                        .w_full()
+                                        .whitespace_normal()
+                                        .gap_3()
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(div().font_semibold().child(palette.label()))
+                                                .children(selected.then(|| Tag::primary().child("Active"))),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(swatch_dot(preview.background, theme.border))
+                                                .child(swatch_dot(preview.surface, theme.border))
+                                                .child(swatch_dot(preview.primary, theme.border))
+                                                .child(swatch_dot(preview.secondary, theme.border))
+                                                .child(swatch_dot(preview.charts[0], theme.border))
+                                                .child(swatch_dot(preview.charts[1], theme.border)),
+                                        )
                                         .child(
                                             div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .text_color(theme.foreground)
-                                                .child(palette.label()),
-                                        )
-                                        .children(selected.then(|| {
-                                            Tag::primary().child("Active")
-                                        })),
-                                )
-                                // Palette color swatch strip
-                                .child(
-                                    h_flex()
-                                        .gap_1p5()
-                                        .child(swatch_dot(preview.background, theme.border))
-                                        .child(swatch_dot(preview.surface, theme.border))
-                                        .child(swatch_dot(preview.primary, theme.border))
-                                        .child(swatch_dot(preview.secondary, theme.border))
-                                        .child(swatch_dot(preview.charts[0], theme.border))
-                                        .child(swatch_dot(preview.charts[1], theme.border)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(palette.description()),
+                                                .text_xs()
+                                                .child(palette.description()),
+                                        ),
                                 )
                         })),
                 ),

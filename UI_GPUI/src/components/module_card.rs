@@ -50,6 +50,7 @@ pub fn module_card(
                         .flex_1()
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .mt(px(2.0))
                                 .child(Icon::new(icon).size(px(16.0)).text_color(theme.primary)),
                         )
@@ -66,6 +67,8 @@ pub fn module_card(
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_xs()
                                         .font_family(theme.mono_font_family.clone())
                                         .text_color(theme.muted_foreground)

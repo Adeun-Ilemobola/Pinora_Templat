@@ -105,6 +105,8 @@ pinora-protocol = { path = "../protocol", features = ["auth"] }
 
 ## Offline Verification: Simulated ESP32 Mode
 
+For a disposable live session, run `cargo +stable run --manifest-path UI_GPUI/Cargo.toml --locked -- --simulate` from the repository root. It starts the simulated board with in-memory preferences and keys so you can test controls and themes without changing your saved profile.
+
 To test every view and control without attached ESP32 hardware:
 
 1. Open **Dashboard → Transport** and select **Simulated** (clearly badged `Simulated` in the header, sidebar footer, status bar, and LiDAR workspace).

@@ -21,4 +21,5 @@ Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and u
 | Phase | Commit | Remote verification |
 |---|---|---|
 | 0 | 682973a31bb103d3ba37b814329289a66c1a5097 | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
-| 1 | Developer workflow checkpoint | Receipt recorded with the next checkpoint. |
+| 1 | 57b169984efed87dadd1e44bcf12cf43e8c7b1ac | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
+| 2 | Native layout checkpoint | Receipt recorded with the next checkpoint. |

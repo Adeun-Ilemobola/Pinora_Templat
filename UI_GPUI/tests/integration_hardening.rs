@@ -197,32 +197,64 @@ fn keyboard_shortcuts_and_responsive_viewports_work_across_all_routes_and_themes
 
     // Verify all 4 routes render cleanly at 800×600, 1280×800, and 1440×900 across themes
     let viewports = [(800.0, 600.0), (1280.0, 800.0), (1440.0, 900.0)];
-    let themes = [
-        (AppearanceMode::Light, ColorPalette::PinoraSage),
-        (AppearanceMode::Dark, ColorPalette::CobaltTelemetry),
-    ];
+    let routes = [Route::Dashboard, Route::Lidar, Route::Logs, Route::Settings];
 
     for (w, h) in viewports {
+        let viewport = Size {
+            width: px(w),
+            height: px(h),
+        };
+        cx.simulate_window_resize(handle.into(), viewport);
         cx.update_window(handle.into(), |_, window, cx| {
-            window.resize(Size {
-                width: px(w),
-                height: px(h),
-            });
-            for (appearance, palette) in themes {
-                shell.update(cx, |sh, cx| {
-                    sh.set_appearance(appearance, window, cx);
-                    sh.set_palette(palette, window, cx);
-                });
-                for route in [Route::Dashboard, Route::Lidar, Route::Logs, Route::Settings] {
-                    shell.update(cx, |sh, cx| sh.navigate(route, cx));
-                    window.render_frame(cx);
-                    assert_eq!(
-                        window.find("active-route-breadcrumb").label(),
-                        Some(route.breadcrumb())
-                    );
+            assert_eq!(window.viewport_size(), viewport);
+            for appearance in AppearanceMode::ALL {
+                for palette in ColorPalette::ALL {
+                    shell.update(cx, |sh, cx| {
+                        sh.set_appearance(appearance, window, cx);
+                        sh.set_palette(palette, window, cx);
+                    });
+                    for route in routes {
+                        shell.update(cx, |sh, cx| sh.navigate(route, cx));
+                        window.render_frame(cx);
+                        assert_eq!(
+                            window.find("active-route-breadcrumb").label(),
+                            Some(route.breadcrumb())
+                        );
+                        let theme_button = window.find("header-theme-cycle").bounds();
+                        assert!(theme_button.origin.x + theme_button.size.width <= viewport.width);
+                        if route == Route::Lidar {
+                            let map = window.find("lidar-heatmap-canvas").bounds().size;
+                            assert!(map.width > px(0.0));
+                            assert!(f32::from(map.width - map.height).abs() <= 1.0);
+                        }
+                    }
                 }
             }
         })
         .expect("responsive viewport render sweep");
+    }
+
+    cx.simulate_window_resize(
+        handle.into(),
+        Size {
+            width: px(800.0),
+            height: px(600.0),
+        },
+    );
+    for (scale, collapsed) in [(1.25, false), (1.5, true)] {
+        cx.simulate_window_scale_factor_change(handle.into(), scale);
+        cx.update_window(handle.into(), |_, window, cx| {
+            let focus = shell.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            if shell.read(cx).settings(cx).sidebar_collapsed != collapsed {
+                window.press("ctrl-b", cx);
+            }
+            window.render_frame(cx);
+            assert!(f32::abs(window.scale_factor() - scale) < f32::EPSILON);
+            assert_eq!(shell.read(cx).settings(cx).sidebar_collapsed, collapsed);
+            let theme_button = window.find("header-theme-cycle").bounds();
+            assert!(theme_button.origin.x + theme_button.size.width <= px(800.0));
+        })
+        .expect("minimum viewport at Windows scaling factors");
     }
 }

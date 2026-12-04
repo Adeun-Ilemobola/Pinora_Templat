@@ -13,3 +13,9 @@
 - Implemented native and legacy recipe groups, separate compile-only and flash-and-run workflows, a no-I/O prerequisite check and a native Windows CI job.
 - Verified actual ESP-IDF artifacts and mirrored cargo-espflash's artifact selection while moving serial open after the firmware build. Validated no-device, multi-device, Bluetooth exclusion, re-enumeration, failure propagation and command order with mocks.
 - Verified the firmware and native builds and a timed native launch. The pre-existing work hashes matched before checkpoint staging. See the test report for host and mock scope.
+
+## 2026-12-03 — Phase 2
+
+- Corrected overflowing shell status and sidebar elements, kept route scroll scopes independent, and made palette selection keyboard-interactive. The log display now scales with the viewport and uses a smaller empty state.
+- Gave the LiDAR map a square, responsive viewport and visible keyboard focus. Verified simulation from the real app with a running scan and protocol traffic.
+- Replaced the prior headless resize call with the platform resize simulation so the sweep exercises the requested sizes. All five targeted integration and smoke tests, formatting, native checks and strict Clippy passed.

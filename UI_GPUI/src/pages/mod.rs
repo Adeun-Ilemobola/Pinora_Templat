@@ -8,7 +8,7 @@ pub mod settings;
 use gpui_kit::{
     App, IntoElement, ParentElement, Styled,
     component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex},
-    div,
+    div, px,
 };
 
 /// Shared page header matching Pinora's calm hardware workspace hierarchy.
@@ -22,12 +22,16 @@ pub fn page_header(
     let theme = cx.theme();
     h_flex()
         .w_full()
+        .flex_wrap()
         .items_start()
         .justify_between()
         .gap_4()
         .pb_2()
         .child(
             v_flex()
+                .flex_grow_1()
+                .flex_basis(px(260.0))
+                .min_w_0()
                 .gap_1()
                 .child(
                     div()

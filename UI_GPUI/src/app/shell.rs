@@ -189,6 +189,7 @@ impl AppShell {
             ConnectionStatus::Disconnected => theme.muted_foreground,
         };
         let status_heading = match (conn_status, active_transport) {
+            (ConnectionStatus::Connected, Some(TransportKind::Simulated)) => "Connected".into(),
             (ConnectionStatus::Connected, Some(kind)) => format!("Connected · {}", kind.label()),
             (ConnectionStatus::Listening, Some(kind)) => format!("Listening · {}", kind.label()),
             (ConnectionStatus::Connecting, Some(kind)) => {
@@ -271,6 +272,7 @@ impl AppShell {
                 .bg(theme.group_box)
                 .child(
                     h_flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap_2()
@@ -291,6 +293,8 @@ impl AppShell {
                 )
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child(status_subtitle),
@@ -338,22 +342,21 @@ impl AppShell {
             AppearanceMode::Light => IconName::Sun,
             AppearanceMode::Dark => IconName::Moon,
         };
-        let appearance_label = format!(
-            "{} ({})",
-            theme_state.appearance.label(),
-            if theme_state.resolved_mode.is_dark() {
-                "Dark"
-            } else {
-                "Light"
-            }
-        );
+        let appearance_label = match theme_state.appearance {
+            AppearanceMode::System if theme_state.resolved_mode.is_dark() => "System · Dark",
+            AppearanceMode::System => "System · Light",
+            mode => mode.label(),
+        };
 
         h_flex()
             .w_full()
-            .h(px(56.0))
+            .min_h(px(56.0))
             .flex_shrink_0()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .gap_2()
+            .py_2()
             .px_5()
             .border_b_1()
             .border_color(theme.border)
@@ -568,11 +571,20 @@ impl AppShell {
         StatusBar::new()
             .left(
                 h_flex()
+                    .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(div().size(px(7.0)).rounded_full().bg(dot_color))
                     .child(
                         div()
+                            .size(px(7.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(dot_color),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(left_text),
@@ -585,6 +597,8 @@ impl AppShell {
                     .role(Role::Status)
                     .test_support()
                     .aria_label(status_summary)
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!(
@@ -598,7 +612,7 @@ impl AppShell {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!(
-                        "Pinora Studio v{APP_VERSION} · Protocol v{}",
+                        "v{APP_VERSION} · Protocol v{}",
                         pinora_protocol::PROTOCOL_VERSION
                     )),
             )
@@ -648,6 +662,7 @@ impl Render for AppShell {
                     .child(self.render_header(cx))
                     .child(
                         div()
+                            .id(format!("route-content-{}", self.active_route.id()))
                             .flex_1()
                             .min_h_0()
                             .w_full()
