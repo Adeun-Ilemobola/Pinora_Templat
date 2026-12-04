@@ -284,6 +284,7 @@ impl AppState {
             }
             AppCommand::ClearLogs => self.clear_logs(cx),
             AppCommand::ClearConsole => self.clear_console(cx),
+            AppCommand::ClearLidarScan { module_id } => self.clear_lidar_scan(&module_id, cx),
         }
     }
 
@@ -531,6 +532,19 @@ impl AppState {
     pub fn clear_console(&mut self, cx: &mut Context<Self>) {
         self.console.clear();
         cx.notify();
+    }
+
+    pub fn clear_lidar_scan(&mut self, module_id: &str, cx: &mut Context<Self>) {
+        let mut cleared = false;
+        self.modules.update(cx, |handler, cx| {
+            if handler.clear_lidar_scan(module_id) {
+                cleared = true;
+                cx.notify();
+            }
+        });
+        if cleared {
+            cx.notify();
+        }
     }
 
     /// Directly ingests a validated [`ProtocolMessage`] into log history, system

@@ -25,4 +25,7 @@ pub enum AppCommand {
     ClearLogs,
     /// Clear bounded raw device console history.
     ClearConsole,
+    /// Clear accumulated LiDAR scan measurements for the given module ID across
+    /// all visualization modes without sending hardware commands.
+    ClearLidarScan { module_id: String },
 }

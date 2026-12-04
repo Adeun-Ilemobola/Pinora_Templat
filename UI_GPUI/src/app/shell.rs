@@ -121,6 +121,11 @@ impl AppShell {
         &self.modules
     }
 
+    /// Persistent LiDAR spatial workspace page entity.
+    pub fn lidar_page(&self) -> &Entity<LidarPage> {
+        &self.lidar
+    }
+
     pub fn active_route(&self) -> Route {
         self.active_route
     }

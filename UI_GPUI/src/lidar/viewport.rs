@@ -5,7 +5,7 @@
 //! 2-corner ROI selection (`Escape` cancel), zoom (`1×..4×`), Shift/middle-drag
 //! pan, `Reset view`, and keyboard cell navigation.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -20,7 +20,7 @@ use gpui_kit::{
     },
     div, fill, hsla, px, quad,
 };
-use pinora_protocol::{Point, RangPoint};
+use pinora_protocol::Point;
 
 use crate::lidar::geometry::{
     GAP_BETWEEN_COLORS_MM, GRID_WIDTH, GridCoord, MAX_ANGLE, MAX_RANGE_MM, MAX_ZOOM, MIN_ZOOM,
@@ -45,7 +45,8 @@ fn bucket_to_hsla(bucket: usize) -> Hsla {
 
 /// Interactive GPUI `canvas` widget rendering the 181×181 angular range heatmap.
 pub struct LidarViewport {
-    grid: RangeGrid,
+    grid: Rc<RefCell<RangeGrid>>,
+    last_grid_revision: u64,
     roi: Option<Roi>,
     roi_mode: bool,
     roi_anchor: Option<Point>,
@@ -61,10 +62,8 @@ pub struct LidarViewport {
 
 impl EventEmitter<LidarViewportEvent> for LidarViewport {}
 
-/// Immutable snapshot synchronized from [`crate::pages::lidar::LidarPage`] into [`LidarViewport`].
-pub struct LidarViewportProps<'a> {
-    pub points: &'a [RangPoint],
-    pub points_revision: u64,
+/// Snapshot synchronized from [`crate::pages::lidar::LidarPage`] into [`LidarViewport`].
+pub struct LidarViewportProps {
     pub roi: Option<Roi>,
     pub roi_mode: bool,
     pub target: Option<Point>,
@@ -72,9 +71,10 @@ pub struct LidarViewportProps<'a> {
 }
 
 impl LidarViewport {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(grid: Rc<RefCell<RangeGrid>>, cx: &mut Context<Self>) -> Self {
         Self {
-            grid: RangeGrid::default(),
+            grid,
+            last_grid_revision: u64::MAX,
             roi: None,
             roi_mode: false,
             roi_anchor: None,
@@ -89,10 +89,19 @@ impl LidarViewport {
         }
     }
 
-    pub fn sync_data(&mut self, props: LidarViewportProps<'_>, cx: &mut Context<Self>) {
+    pub fn sync_data(&mut self, props: LidarViewportProps, cx: &mut Context<Self>) {
         let mut changed = false;
-        if self.grid.revision() != props.points_revision {
-            self.grid.rebuild(props.points, props.points_revision);
+        let (grid_rev, is_empty) = self
+            .grid
+            .try_borrow()
+            .map(|g| (g.revision(), g.populated_count() == 0))
+            .unwrap_or((self.last_grid_revision, true));
+
+        if self.last_grid_revision != grid_rev {
+            self.last_grid_revision = grid_rev;
+            if is_empty {
+                self.hovered_index = None;
+            }
             changed = true;
         }
         if self.roi != props.roi {
@@ -124,11 +133,14 @@ impl LidarViewport {
     }
 
     pub fn populated_count(&self) -> usize {
-        self.grid.populated_count()
+        self.grid
+            .try_borrow()
+            .map(|g| g.populated_count())
+            .unwrap_or(0)
     }
 
     pub fn run_count(&self) -> usize {
-        self.grid.runs().len()
+        self.grid.try_borrow().map(|g| g.runs().len()).unwrap_or(0)
     }
 
     fn pointer_cell(&self, pos: GpuiPoint<Pixels>) -> Option<GridCoord> {
@@ -292,12 +304,14 @@ impl Focusable for LidarViewport {
 impl Render for LidarViewport {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let map_width = (window.viewport_size().height * 0.65).max(px(260.0));
+        let map_width = (window.viewport_size().height * 0.54).max(px(260.0));
         let bounds_slot = Rc::clone(&self.canvas_bounds);
         let transform = self.transform;
-        let runs: Rc<Vec<_>> = Rc::new(self.grid.runs().to_vec());
+        let grid_rc = Rc::clone(&self.grid);
         let hovered_cell = self.hovered_index.map(index_to_grid);
-        let hovered_range = self.hovered_index.and_then(|idx| self.grid.get(idx));
+        let hovered_range = self
+            .hovered_index
+            .and_then(|idx| self.grid.try_borrow().ok().and_then(|g| g.get(idx)));
 
         let active_roi = if self.roi_mode {
             if let Some(anchor) = &self.roi_anchor {
@@ -508,31 +522,33 @@ impl Render for LidarViewport {
                                 }
 
                                 // 3. Measured range cells (horizontal run-compressed quads)
-                                for run in runs.iter() {
-                                    let (rx, ry, rw, rh) = transform.project_rect(
-                                        run.x_start as f32,
-                                        run.y as f32,
-                                        run.len as f32,
-                                        1.0,
-                                        w,
-                                        h,
-                                    );
-                                    if rx + rw < 0.0 || ry + rh < 0.0 || rx > w || ry > h {
-                                        continue;
+                                if let Ok(grid) = grid_rc.try_borrow() {
+                                    for run in grid.runs() {
+                                        let (rx, ry, rw, rh) = transform.project_rect(
+                                            run.x_start as f32,
+                                            run.y as f32,
+                                            run.len as f32,
+                                            1.0,
+                                            w,
+                                            h,
+                                        );
+                                        if rx + rw < 0.0 || ry + rh < 0.0 || rx > w || ry > h {
+                                            continue;
+                                        }
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                GpuiPoint {
+                                                    x: bounds.origin.x + px(rx),
+                                                    y: bounds.origin.y + px(ry),
+                                                },
+                                                gpui_kit::Size {
+                                                    width: px(rw.max(1.5)),
+                                                    height: px(rh.max(1.5)),
+                                                },
+                                            ),
+                                            bucket_to_hsla(run.bucket as usize),
+                                        ));
                                     }
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            GpuiPoint {
-                                                x: bounds.origin.x + px(rx),
-                                                y: bounds.origin.y + px(ry),
-                                            },
-                                            gpui_kit::Size {
-                                                width: px(rw.max(1.5)),
-                                                height: px(rh.max(1.5)),
-                                            },
-                                        ),
-                                        bucket_to_hsla(run.bucket as usize),
-                                    ));
                                 }
 
                                 // 4. Active / preview ROI overlay (precedence over measured range)

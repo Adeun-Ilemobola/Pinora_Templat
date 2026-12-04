@@ -256,6 +256,23 @@ impl ModuleHandler {
             .find_map(|m| m.as_any().downcast_ref::<LidarModule>())
     }
 
+    /// Clears accumulated scan measurements for a registered composite LiDAR module.
+    ///
+    /// Returns `true` when the module existed and was cleared (ignored while actively scanning).
+    pub fn clear_lidar_scan(&mut self, id: &str) -> bool {
+        let Some(module) = self.get_mut(id) else {
+            return false;
+        };
+        let Some(lidar) = module.as_any_mut().downcast_mut::<LidarModule>() else {
+            return false;
+        };
+        if lidar.state().scan_state == pinora_protocol::ScanState::Scanning {
+            return false;
+        }
+        lidar.clear_scan();
+        true
+    }
+
     /// Resolves a composite LiDAR assembly's children by explicit `parent_id == lidar_id`
     /// first, using shared [`LidarChildRole`] lookup IDs, then falling back to legacy
     /// top-level lookup IDs if firmware omitted `parent_id` (`ISS-0045`).

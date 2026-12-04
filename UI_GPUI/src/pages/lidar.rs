@@ -2,9 +2,14 @@
 //!
 //! Resolves child modules by `parent_id == lidar.id` first (falling back to
 //! `servo_x` / `servo_y` / `rangefinder` lookup names, completing `ISS-0045`),
-//! renders `PartialLidarNotice` when children are incomplete, hosts the native
-//! GPU [`LidarViewport`], ROI & scan-step controls, coalesced X/Y child servo
-//! [`PivotSlider`]s, and child rangefinder telemetry.
+//! renders `PartialLidarNotice` when children are incomplete, hosts both the
+//! native 2D GPU [`LidarViewport`] (Heatmap + 2D ROI selection) and native 3D
+//! GPU [`PointMapViewport`] backed by one shared [`RangeGrid`], provides the
+//! dedicated **Clear Scan** control, ROI & scan-step controls, coalesced X/Y
+//! child servo [`PivotSlider`]s, and child rangefinder telemetry.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement, Render,
@@ -24,7 +29,9 @@ use gpui_kit::{
 use pinora_protocol::{IncomingCommand, LidarCommandPayload, ModuleCommand, Point, ScanState};
 
 use crate::components::pivot_slider::{PivotGeometry, PivotSlider, PivotSliderEvent};
-use crate::lidar::geometry::{Roi, normalize_roi, valid_roi, valid_scan_step};
+use crate::lidar::LidarVisualizationMode;
+use crate::lidar::geometry::{RangeGrid, Roi, normalize_roi, valid_roi, valid_scan_step};
+use crate::lidar::point_map_viewport::PointMapViewport;
 use crate::lidar::viewport::{LidarViewport, LidarViewportEvent, LidarViewportProps};
 use crate::modules::{Module, ModuleHandler};
 use crate::pages::page_header;
@@ -46,7 +53,10 @@ fn scan_state_label(state: ScanState) -> &'static str {
 pub struct LidarPage {
     state: Entity<AppState>,
     modules: Entity<ModuleHandler>,
+    shared_grid: Rc<RefCell<RangeGrid>>,
+    viz_mode: LidarVisualizationMode,
     viewport: Entity<LidarViewport>,
+    point_map: Entity<PointMapViewport>,
     servo_x_slider: Entity<PivotSlider>,
     servo_y_slider: Entity<PivotSlider>,
     min_x_input: Entity<InputState>,
@@ -65,7 +75,10 @@ pub struct LidarPage {
 
 impl LidarPage {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let viewport = cx.new(LidarViewport::new);
+        let shared_grid = Rc::new(RefCell::new(RangeGrid::default()));
+        let viewport_grid = Rc::clone(&shared_grid);
+        let viewport = cx.new(|cx| LidarViewport::new(viewport_grid, cx));
+        let point_map = cx.new(PointMapViewport::new);
         let servo_x_slider = cx.new(|cx| {
             PivotSlider::new(
                 "lidar-servo-x-slider",
@@ -163,7 +176,10 @@ impl LidarPage {
         Self {
             state,
             modules,
+            shared_grid,
+            viz_mode: LidarVisualizationMode::Heatmap,
             viewport,
+            point_map,
             servo_x_slider,
             servo_y_slider,
             min_x_input,
@@ -178,6 +194,60 @@ impl LidarPage {
             servo_x_id: None,
             servo_y_id: None,
             _subscriptions: subs,
+        }
+    }
+
+    pub fn viz_mode(&self) -> LidarVisualizationMode {
+        self.viz_mode
+    }
+
+    pub fn roi_mode(&self) -> bool {
+        self.roi_mode
+    }
+
+    pub fn viewport(&self) -> &Entity<LidarViewport> {
+        &self.viewport
+    }
+
+    pub fn point_map(&self) -> &Entity<PointMapViewport> {
+        &self.point_map
+    }
+
+    /// Switches between 2D Heatmap and 3D Point Map while preserving scan data,
+    /// ROI configuration, connection state, and 3D camera state.
+    ///
+    /// Entering `PointMap` automatically exits active 2D ROI editing without
+    /// deleting the selected ROI.
+    pub fn set_viz_mode(&mut self, mode: LidarVisualizationMode, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.viz_mode != mode {
+            self.viz_mode = mode;
+            changed = true;
+        }
+        if mode == LidarVisualizationMode::PointMap && self.roi_mode {
+            self.roi_mode = false;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Enables or disables 2D ROI selection mode. Activating ROI selection from
+    /// `PointMap` automatically transitions to `Heatmap` with ROI mode active,
+    /// preserving scan measurements and 3D camera framing.
+    pub fn set_roi_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.roi_mode != enabled {
+            self.roi_mode = enabled;
+            changed = true;
+        }
+        if enabled && self.viz_mode != LidarVisualizationMode::Heatmap {
+            self.viz_mode = LidarVisualizationMode::Heatmap;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
         }
     }
 
@@ -216,6 +286,15 @@ impl LidarPage {
                 }),
                 cx,
             );
+        });
+    }
+
+    fn clear_scan(&self, cx: &mut Context<Self>) {
+        let Some(module_id) = self.active_lidar_id.clone() else {
+            return;
+        };
+        self.state.update(cx, |s, cx| {
+            s.dispatch(AppCommand::ClearLidarScan { module_id }, cx);
         });
     }
 
@@ -416,15 +495,24 @@ impl Render for LidarPage {
                 .zip(step_val)
                 .is_some_and(|(r, st)| valid_scan_step(st, r));
 
-        // Sync viewport & child servo sliders without recreating entities
+        // Rebuild the single shared RangeGrid once per revision and synchronize BOTH
+        // 2D Heatmap and 3D Point Map viewports unconditionally so mode switches and
+        // Clear Scan never expose stale measurements in either mode.
+        let needs_grid_rebuild = self
+            .shared_grid
+            .try_borrow()
+            .map(|g| g.revision() != lidar_state.points_revision)
+            .unwrap_or(false);
+        if needs_grid_rebuild && let Ok(mut grid) = self.shared_grid.try_borrow_mut() {
+            grid.rebuild(&lidar_state.points, lidar_state.points_revision);
+        }
+
         let target_opt = lidar_state
             .target_reported
             .then(|| lidar_state.target.clone());
         self.viewport.update(cx, |vp, cx| {
             vp.sync_data(
                 LidarViewportProps {
-                    points: &lidar_state.points,
-                    points_revision: lidar_state.points_revision,
                     roi: local_roi.clone(),
                     roi_mode: self.roi_mode,
                     target: target_opt,
@@ -433,6 +521,11 @@ impl Render for LidarPage {
                 cx,
             );
         });
+        if let Ok(grid) = self.shared_grid.try_borrow() {
+            self.point_map.update(cx, |pm, cx| {
+                pm.sync_grid(&grid, local_roi.clone(), scanning, cx);
+            });
+        }
 
         self.servo_x_slider.update(cx, |sl, cx| {
             sl.set_disabled(disabled || scanning, cx);
@@ -480,6 +573,14 @@ impl Render for LidarPage {
         let local_roi_for_send = local_roi.clone();
         let local_roi_for_scan = local_roi.clone();
 
+        let is_heatmap = self.viz_mode == LidarVisualizationMode::Heatmap;
+        let is_point_map = self.viz_mode == LidarVisualizationMode::PointMap;
+        let active_viewport = if is_point_map {
+            self.point_map.clone().into_any_element()
+        } else {
+            self.viewport.clone().into_any_element()
+        };
+
         let theme = cx.theme();
         v_flex()
             .w_full()
@@ -487,7 +588,7 @@ impl Render for LidarPage {
             .child(page_header(
                 "Spatial workspace",
                 "LiDAR",
-                "Scan coverage, inspect 181×181 angular range samples, and configure the region of interest.",
+                "Inspect 2D angular range heatmaps and interactive 3D point maps from shared LiDAR scan data.",
                 Some(status_badge),
                 cx,
             ))
@@ -498,10 +599,95 @@ impl Render for LidarPage {
                     .items_start()
                     .gap_4()
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w(px(460.0))
-                            .child(self.viewport.clone()),
+                            .gap_3()
+                            // Visualization mode selector, ROI handoff, and dedicated Clear Scan toolbar
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_4()
+                                    .py_2p5()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.group_box)
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child({
+                                                let btn = Button::new("lidar-mode-heatmap")
+                                                    .icon(IconName::Grid3x3)
+                                                    .label(LidarVisualizationMode::Heatmap.label());
+                                                let btn = if is_heatmap {
+                                                    btn.primary()
+                                                } else {
+                                                    btn.outline()
+                                                };
+                                                btn.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.set_viz_mode(
+                                                        LidarVisualizationMode::Heatmap,
+                                                        cx,
+                                                    );
+                                                }))
+                                            })
+                                            .child({
+                                                let btn = Button::new("lidar-mode-point-map")
+                                                    .icon(IconName::Orbit)
+                                                    .label(LidarVisualizationMode::PointMap.label());
+                                                let btn = if is_point_map {
+                                                    btn.primary()
+                                                } else {
+                                                    btn.outline()
+                                                };
+                                                btn.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.set_viz_mode(
+                                                        LidarVisualizationMode::PointMap,
+                                                        cx,
+                                                    );
+                                                }))
+                                            }),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child({
+                                                let btn = Button::new("lidar-toolbar-roi")
+                                                    .icon(IconName::Scan)
+                                                    .label(if self.roi_mode {
+                                                        "Editing ROI"
+                                                    } else {
+                                                        "Select ROI"
+                                                    });
+                                                let btn = if self.roi_mode {
+                                                    btn.primary()
+                                                } else {
+                                                    btn.outline()
+                                                };
+                                                btn.on_click(cx.listener(|this, _, _, cx| {
+                                                    this.set_roi_mode(!this.roi_mode, cx);
+                                                }))
+                                            })
+                                            .child(
+                                                Button::new("lidar-clear-scan")
+                                                    .outline()
+                                                    .icon(IconName::Trash)
+                                                    .label("Clear scan")
+                                                    .disabled(scanning)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.clear_scan(cx);
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .child(active_viewport),
                     )
                     .child(
                         v_flex()
@@ -667,8 +853,7 @@ impl Render for LidarPage {
                                                 Switch::new("lidar-roi-mode-switch")
                                                     .checked(self.roi_mode)
                                                     .on_change(cx.listener(|this, checked, _, cx| {
-                                                        this.roi_mode = *checked;
-                                                        cx.notify();
+                                                        this.set_roi_mode(*checked, cx);
                                                     })),
                                             ),
                                     )

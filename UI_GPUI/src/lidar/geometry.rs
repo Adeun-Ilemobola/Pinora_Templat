@@ -32,6 +32,18 @@ pub struct Roi {
     pub max: Point,
 }
 
+impl Roi {
+    /// Returns `true` iff the integer firmware pivot `(pivot_x, pivot_y)` lies
+    /// inclusively within this Region of Interest. Shared by both the 2D Heatmap
+    /// and 3D Point Map so ROI highlighting matches underlying measurements 1:1.
+    pub fn contains_pivot(&self, pivot_x: i32, pivot_y: i32) -> bool {
+        pivot_x >= self.min.x
+            && pivot_x <= self.max.x
+            && pivot_y >= self.min.y
+            && pivot_y <= self.max.y
+    }
+}
+
 /// Converts a grid coordinate (`0..=180`) into a firmware pivot angle (`-90..=+90`).
 ///
 /// Matches legacy `AngleToPivot`: `pivot = 90 - grid`. Because this is an
@@ -147,7 +159,7 @@ pub fn resolve_cell_role(
 
     if let Some(r) = roi {
         let pivot = grid_to_pivot(grid);
-        if pivot.x >= r.min.x && pivot.x <= r.max.x && pivot.y >= r.min.y && pivot.y <= r.max.y {
+        if r.contains_pivot(pivot.x, pivot.y) {
             return CellColorRole::Roi;
         }
     }
@@ -206,6 +218,16 @@ impl RangeGrid {
 
     pub fn get(&self, index: usize) -> Option<u16> {
         self.cells.get(index).copied().flatten()
+    }
+
+    /// Iterates every populated `(GridCoord, distance_mm)` cell in deterministic
+    /// row-major order so downstream visualizations (such as the 3D Point Map)
+    /// share the exact deduplicated authoritative measurement grid.
+    pub fn iter_populated(&self) -> impl Iterator<Item = (GridCoord, u16)> + '_ {
+        self.cells
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, dist)| dist.map(|d| (index_to_grid(idx), d)))
     }
 
     /// Rebuilds the flat lookup table and horizontal run cache in O(`GRID_CELL_COUNT`)
