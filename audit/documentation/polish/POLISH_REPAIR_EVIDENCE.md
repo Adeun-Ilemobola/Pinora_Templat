@@ -22,3 +22,9 @@ ISS-0047 is verified for the host and mocked orchestration paths. The root justf
 | ISS-0052 | Log retention advances a receipt boundary. A regression verifies that successive bounds evict only expired IDs and clear resets all expansion state. |
 | ISS-0053 | Windows main returns failure until window creation succeeds. Timed simulation succeeds and malformed smoke configuration exits 1. The failure branch was reviewed against the resolved Windows GPUI run loop. |
 | ISS-0054 | One refresh publishes both inventories and any errors. A failed SPP scan clears its stale list and leaves successful USB results intact in the headless test. |
+
+## Phase 5 re-audit fixes
+
+- ISS-0055 closes the USB-versus-SPP classification gap at both discovery and the USB open boundary. The committed-source suite exercises synthetic USB, Bluetooth and unclassified COM records. Physical validation remains under ISS-0046.
+- ISS-0047 received a final test-runner correction. The workflow mock returns process exit 0 after all expected success and failure cases pass, and an unexpected assertion still fails the process.
+- ISS-0056 removed a redundant Copy clone in the host authentication test fixture. Strict firmware-host Clippy and eight focused auth-gate tests verified the correction.

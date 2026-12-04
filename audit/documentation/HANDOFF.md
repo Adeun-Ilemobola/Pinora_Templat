@@ -1,10 +1,19 @@
 # Handoff — Operation POLISH (POLISH-2026-12-03)
 
-Phase 0 established the baseline on feature/ui-gpui-migration at cdf3ca74c6ff6b14a6a86a4885f967b7bc5c8941. The remote confirmed this CANOPY checkpoint. See the [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) for subsequent receipts and original dirty-file fingerprints.
+Phases 0–5 are complete on `feature/ui-gpui-migration`. The [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) records the verified checkpoints and fingerprints of the maintainer's seven starting changes. The local [RC.2 candidate](../../release/0.8.0-alpha-gpui-rc.2/RELEASE_NOTES.md) was built from archived commit `36e951a2ac81c235a83ebd0984bd1cf6f860597e` with its committed LiDAR implementation and example Wi-Fi configuration. CANOPY RC.1 and earlier audit records are retained.
 
-Continue with Phase 5 in the [phase plan](polish/POLISH_PHASE_PLAN.md). Use just ui for native development, just build-all-only for compilation, and just build-all COM3 for an explicitly intended ESP32 flash before native launch. The [test report](polish/POLISH_TEST_REPORT.md) records Windows host and mock coverage. This checkout started with three firmware edits and two LiDAR edits. Stage only reviewed POLISH paths.
+| Task | Command |
+|---|---|
+| Launch native for development | `just ui` or `just run-ui` |
+| Build explicitly | `just build-firmware`, `just build-ui`, or `just build-ui release` |
+| Compile the full stack | `just build-all-only` |
+| List flash candidates without opening them | `just doctor ports` |
+| Build, flash the intended ESP32 and launch native | `just build-all COM3`, replacing COM3 with the target |
+| Flash only | `just flash COM3` with monitor, or `just flash COM3 no-monitor` to exit after flashing |
+| Verify | `just check-ui`, `just test-all`, and `just test-ui release` |
+| Run the legacy app | `just legacy-ui-run` |
 
-CANOPY RC.1 is retained. Physical ESP32 and LiDAR checks remain pending in ISS-0046 and need a specifically authorized target.
+The [test report](polish/POLISH_TEST_REPORT.md) records 64 native tests per profile, 34 protocol tests, 151 firmware-host tests, 17 mocked workflow cases, Windows visual and release startup evidence, and the scope of loopback and simulation. To continue ISS-0046, identify the intended ESP32 and follow the [supervised bench checklist](../../UI_GPUI/README.md#hardware-verification-checklist-manual-bench-pass) for USB provisioning, outgoing paired Bluetooth Classic SPP, authenticated ESP32 LAN Wi-Fi and a physical LiDAR sweep. Configure the desktop and device Wi-Fi settings consistently before that pass. The historical local Tauri cache concern is also in ISS-0046. The legacy lockfile work in ISS-0036 remains partial.
 
 ---
 

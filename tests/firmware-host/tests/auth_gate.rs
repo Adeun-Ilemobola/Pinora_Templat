@@ -39,7 +39,7 @@ fn syslog(actions: &[Action]) -> Vec<(String, LogPriority)> {
                 event: ModuleEvent::SysLog(log),
             })) => {
                 assert_eq!(id, "log");
-                Some((log.text.clone(), log.priority.clone()))
+                Some((log.text.clone(), log.priority))
             }
             _ => None,
         })

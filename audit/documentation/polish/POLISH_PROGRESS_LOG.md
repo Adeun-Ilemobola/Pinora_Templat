@@ -36,3 +36,7 @@
 
 - Found and corrected ISS-0055, where a Bluetooth or unidentified COM port could enter USB mode. Verified the explicit USB identity check on the open path and kept the outgoing SPP PnP selection separate.
 - Re-ran the workflow scenarios as a separate PowerShell process. The last expected mock failure had left exit code 21 even though the assertions passed. The runner now returns 0 after all 17 scenarios pass and still terminates on assertion errors.
+- The clean-source native, protocol and firmware-host suites passed. Final host logs corrected the earlier 142-test firmware-host tally to 151.
+- Hosted CI found a redundant Copy clone in the firmware-host test. Removed the call, retained the strict gate, and verified all eight affected assertions. See ISS-0056.
+- Verified all 64 native tests again in release. The final production build initialized Direct3D 11.1 and exited 0 under the 1,400 ms simulated smoke. The malformed timer exited 1.
+- Assembled and verified the five-entry manifest for the separate local RC.2 candidate. Recorded the reproducible archive inputs and the supervised bench handoff.

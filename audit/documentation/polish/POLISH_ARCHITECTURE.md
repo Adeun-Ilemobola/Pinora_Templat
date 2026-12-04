@@ -8,4 +8,6 @@ The direct local protocol crate (auth feature) supplies framing, message types a
 
 Phase 3 immediately invalidates an old transport generation on the GPUI foreground thread. Backend transitions serialize port closure and opening off-thread, and outbound commands and USB key operations validate the selected generation before transport I/O. A Wi-Fi listener also matches the selected peer identifier under its current-peer lock. Peer lifecycle events and telemetry share this lock for ordered delivery. The foreground consumes listener events after installation and retires queued commands when a peer changes.
 
+The final USB open path requires an OS-identified USB serial port. Windows Bluetooth uses outgoing SPP PnP identity. A coordinated refresh publishes both inventories before re-enabling COM connection actions. Protocol history retains 5,000 entries and console history retains 2,000 lines. The foreground drains at most 128 transport messages per poll. The producer channel remains unbounded, and the fixed drain budget does not establish behavior under sustained loads above its service rate.
+
 Sources: [GPUI Kit 0.11 documentation](https://gpui-kit.com/versions/v0.11.0/docs/), [CANOPY protocol map](../canopy/PROTOCOL_INTEGRATION.md), [CANOPY LiDAR design](../canopy/LIDAR_VISUALIZATION.md).

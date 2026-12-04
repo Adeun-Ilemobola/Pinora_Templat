@@ -8,6 +8,7 @@ Versioned local release candidates and their immutable evidence live here.
   - Contains `RELEASE_NOTES.md`, `BUILD_REPORT.md`, `TEST_REPORT.md`, `SOURCE_REVISION.txt`, and `MANIFEST.sha256` (all tracked in Git).
   - The built executable `artifacts/pinora-studio.exe` (`29,095,936` bytes, SHA-256 verified in `MANIFEST.sha256`) is retained locally on disk and excluded from Git via `release/.gitignore`.
   - **Release status**: Local verified candidate only — NOT published, NOT tagged, NOT merged to `main`.
+- [0.8.0-alpha-gpui-rc.2](0.8.0-alpha-gpui-rc.2/RELEASE_NOTES.md) is the local POLISH Windows candidate. Git tracks the reports, source provenance and checksums. The 28,840,448-byte executable is stored locally and its checksum is in the manifest. Physical bench verification is pending.
 
 ## Historical Note
 

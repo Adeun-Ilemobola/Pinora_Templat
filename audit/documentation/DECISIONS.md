@@ -8,6 +8,9 @@
 | DEC-P02 | 2026-12-03 | Retain one AppState and managed background transports. Check generation before backend side effects. | ISS-0049. |
 | DEC-P03 | 2026-12-03 | Use an explicit guarded flash-and-run command and provide build-all-only for compilation callers. | ISS-0047 and compatibility C-10/C-17. |
 | DEC-P04 | 2026-12-03 | Preserve initial firmware and LiDAR edits outside POLISH checkpoints. | Starting SHA-256 fingerprints and protected tree objects in the POLISH Git ledger. |
+| DEC-P05 | 2026-12-03 | Bind writes to both the selected transport generation and, on Wi-Fi, the active peer within that listener. | Authenticated loopback replacement and deterministic stale-transition tests, ISS-0049. |
+| DEC-P06 | 2026-12-03 | Require a positively identified USB port at discovery and at the USB open boundary. Use outgoing PnP identity for Windows SPP. | This preserves the distinction between USB-only key actions and radio links. ISS-0055. |
+| DEC-P07 | 2026-12-03 | Build the local candidate from an archived Git commit using its own locked native manifest and example Wi-Fi config. | Reproducible source inputs, original maintainer edits and local credentials stay out of the candidate. |
 
 ## Historical MERIDIAN decisions
 

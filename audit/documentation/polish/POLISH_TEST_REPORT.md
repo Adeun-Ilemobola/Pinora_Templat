@@ -10,7 +10,7 @@ Host is Windows MSVC x86_64, cargo/rustc 1.99.1, just 1.58.0 and espflash/cargo-
 | cargo +stable metadata --manifest-path UI_GPUI/Cargo.toml --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc | Pass. Unfiltered metadata also requests uncached Linux accesskit packages with --offline. |
 | cargo +stable tree --manifest-path UI_GPUI/Cargo.toml --locked --offline --depth 1 | Pass |
 | cargo +stable test --manifest-path protocol/Cargo.toml --locked --offline --all-features | 34 pass |
-| cargo +stable test --manifest-path tests/firmware-host/Cargo.toml --locked --offline | 142 pass |
+| cargo +stable test --manifest-path tests/firmware-host/Cargo.toml --locked --offline | Passed. The initial 142-test tally was corrected by the full Phase 5 replay, which counted 151 on both clean source and the working tree. |
 | cargo +esp-1.93 check --frozen, in Firmware_Templates | Pass using the existing C:/t cache |
 | cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --offline | Sandbox run stopped after 42 unit passes and two Wi-Fi socket failures (Winsock 10013). See host rerun below. |
 | just --list and just --dry-run for flash, build-all, check-all and test | Pass syntax. Desktop recipes currently invoke legacy UI. |
@@ -53,3 +53,26 @@ Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No d
 - `just check-ui` and `just build-ui` passed. `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --lib` passed all 48 tests, including scan error ownership and expanded-row eviction.
 - The current Windows binary with `--simulate` and `PINORA_SMOKE_EXIT_MS=900` exited 0. The same executable with `PINORA_SMOKE_EXIT_MS=invalid` exited 1. Window-error propagation also follows the inspected GPUI Windows quit path. No native GPU fault was injected.
 - Replayed the same release workload via `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --release --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`. Phase 4 measured 24.37 ms ingest, 0.14 ms grid rebuild, 6,079 runs and 191 KiB grid for 32,761 cells in 328 chunks. Baseline measured 25.44 ms and 0.14 ms respectively with equal run count and memory. Single runs show equivalent behavior on this fixture.
+
+## Phase 5 final local gates
+
+Native and host checks ran on Windows 10.0.26300.0 with MSVC x64, Rust 1.99.1, PowerShell 7.6.9 and Just 1.58.0. Native tests and builds used an archived checkout at 36e951a2ac81c235a83ebd0984bd1cf6f860597e with isolated Cargo targets and offline registry access. Archive builds use the example Wi-Fi configuration, which allows deterministic loopback but requires configuration for physical Wi-Fi.
+
+| Command | Result |
+|---|---|
+| `just check-ui` | Native formatting, locked compilation and strict Clippy passed. |
+| `just build-ui` and `just build-ui release` | Both passed from committed source. |
+| `just test-all` | 64 native tests, 34 protocol tests, and 151 firmware-host tests passed. Neither original working-tree LiDAR edits nor untracked config were in the source archive. |
+| `just test-ui release` | 64 native tests passed, including 49 unit and 15 integration tests. The clean committed-source LiDAR test exercised the committed controls. |
+| `cargo +esp-1.93 check --frozen` | Firmware compilation check passed using the active checkout and the existing short Windows cache. |
+| `pwsh -NoProfile -File tests/workflow/esp32-workflow.Tests.ps1` | 17 test doubles passed, process exit 0. No physical port opened. |
+| Release executable `--simulate` | Window creation reached Direct3D 11.1, then a 1400 ms smoke timer produced exit 0. Malformed smoke configuration produced exit 1. |
+| Firmware-host formatting, strict Clippy, and `--test auth_gate` after hosted finding | Passed, 8 focused cases. The full 151-case count was also rechecked on the working tree. |
+
+The final committed-source Dashboard rendered in a real Windows window at 1283×851 captured pixels, with Pinora Sage and System resolved to Dark. The final capture did not independently measure monitor DPI. The subsequent compact-navigation click timed out in computer use. The Phase 2 captures and automated compact/scaling assertions supply that coverage separately.
+
+The exact post-test RC.2 executable and its local smoke logs are staged in `test/build/polish-rc2-final-smoke`. The release manifest records the matching executable hash. The native debug and release test logs are `test/build/polish-final-debug-36e951a.log` and `test/build/polish-final-release-36e951a.log`.
+
+GitHub Actions run [24](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47268377364) exposed the strict firmware-host lint in ISS-0056. The firmware-host regression, protocol and legacy Windows job results in that run passed before the affected lint step. Final hosted status is tracked next to the Git receipt.
+
+Physical programming and USB, SPP, LAN Wi-Fi and LiDAR bench verification remain pending under ISS-0046.

@@ -11,3 +11,16 @@
 | REQ-P007 | Module controls, settings persistence, Logs, console and LiDAR remain usable | FEAT-11–21 | Phase 3 offline regression and explicit hardware disposition |
 | REQ-P008 | Retained state and render, event and storage costs remain bounded | REQ-C010, C015–C017 | Phase 4 representative workload comparison and strict Clippy |
 | REQ-P009 | Final re-audit, version and protected-path verification, local candidate if eligible | REQ-C018–C020 | Phase 5 full suite, Windows smoke and GitHub checkpoint |
+
+## Acceptance evidence
+
+| Requirements | Result |
+|---|---|
+| REQ-P001 | Recorded the verified CANOPY starting SHA, locked dependency resolution, protected tree hashes and original file fingerprints. |
+| REQ-P002–P004 | Exercised normal native commands, parsed the built ESP32 image's partition table, passed 17 mocked workflow cases, and verified the legacy and native CI paths. |
+| REQ-P005 | Verified real Windows captures and headless viewport, theme, keyboard and scaling coverage. |
+| REQ-P006–P007 | Verified settings, authentication, generation and peer ownership, module controls, export and LiDAR under loopback, simulation and targeted tests. Physical ESP32 and LiDAR remain in ISS-0046. |
+| REQ-P008 | Verified history eviction and event draining in the code and tests. The 32,761-cell LiDAR benchmark retained its previous memory and run count. |
+| REQ-P009 | Passed the final host test matrix, staged RC.2 startup and checksum checks. Git evidence is recorded in the checkpoint ledger. |
+
+See the [test report](POLISH_TEST_REPORT.md), [workflow](BUILD_WORKFLOW.md), [repair evidence](POLISH_REPAIR_EVIDENCE.md) and [checkpoint ledger](GIT_CHECKPOINTS.md).

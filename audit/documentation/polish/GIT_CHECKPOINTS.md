@@ -25,4 +25,6 @@ Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and u
 | 2 | fda06e334961d2b0a07bf5ba874b44b5f14fbf41 | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
 | 3 | 8b89b90bf708a57a252b05c26fd43337890711b7 | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
 | 4 | 8fc1143ec6d577869794f30a6b3dd044e57f234a | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
-| 5 source | Scoped final re-audit source correction | Full candidate acceptance follows after the fresh committed-source test matrix. |
+| 5 source | 36e951a2ac81c235a83ebd0984bd1cf6f860597e | GitHub push succeeded and git ls-remote matched. The native release uses the archive of this commit. |
+
+Phase 5 delivery includes the release evidence and a firmware-host test-only lint fix. The delivery receipt follows below once GitHub returns the commit.

@@ -28,7 +28,7 @@ cargo run --manifest-path UI_GPUI/Cargo.toml --locked
 # Build optimized release executable
 cargo build --manifest-path UI_GPUI/Cargo.toml --release --locked
 
-# Run all 58 unit, protocol-compat, headless GPUI, hardening, and LiDAR benchmark tests
+# Run unit, protocol-compat, headless GPUI, transport, and LiDAR tests
 cargo test --manifest-path UI_GPUI/Cargo.toml --locked
 
 # Run the full suite in release mode + print the 32,761-cell LiDAR sweep benchmark
@@ -208,9 +208,9 @@ When `pinora-protocol` gains a new `ModuleType`, `ModuleEvent`, and `IncomingCom
 
 ## Hardware Verification Checklist (Manual Bench Pass)
 
-Automated tests (`58/58`) and live Windows Direct3D 11.1 graphical smoke runs (`test/runs/canopy-2026-12-03/dashboard-live.png`) are verified on the host. Physical ESP32 bench verification remains **pending attached hardware** (`ISS-0046`):
+See the [POLISH test report](../audit/documentation/polish/POLISH_TEST_REPORT.md) for Windows, simulation, and loopback coverage. Use a supervised bench with the intended ESP32 for [ISS-0046](../audit/issues/low/ISS-0046.md). Identify the USB COM port with `just doctor ports`, then use `just build-all COM3` with the actual USB port when you intend to flash and launch the app. Keep the programming port free of other monitors.
 
-- [ ] **USB Serial + Key Provisioning**: Connect ESP32 via USB COM port at `115200` baud; confirm `ESP32 statistics` populates (`PROTOCOL_VERSION = 2`), click **Pair device (USB)** (`ProvisionKey`), confirm `Authenticated`, toggle an LED, and test **Clear key (USB)**.
+- [ ] **USB Serial and key provisioning**. Confirm the intended bridge appears as Windows USB serial, connect at `115200` baud, and verify `ESP32 statistics` and protocol v2. Use a bench device for pairing and key clearing so that live pairing state is preserved.
 - [ ] **Bluetooth Classic SPP**: Pair `Pinora Dev ESP32` in Windows Bluetooth settings; verify the outgoing SPP port (e.g., `COM7`) appears under **Bluetooth SPP**, connect without reset pulse, confirm mutual HMAC `Authenticated` state, and verify radio-link key provisioning remains blocked.
 - [ ] **Wi-Fi TCP Listener**: Start the Wi-Fi listener on port `7878` (`0.0.0.0` or LAN IP), connect ESP32 using `PINORA-AUTH 1 <DEV_TOKEN>`, verify `Listening → Connected` transition, HMAC session establishment, and clean **Stop listener**.
 - [ ] **Physical LiDAR Sweep**: Open **LiDAR**, verify `servo_x`, `servo_y`, and `rangefinder` child modules resolve via `parent_id`, set a bounded ROI and step, run **Start scan**, observe real-time heatmap accumulation, and verify **Stop scan** + mid-scan disconnect recovery.

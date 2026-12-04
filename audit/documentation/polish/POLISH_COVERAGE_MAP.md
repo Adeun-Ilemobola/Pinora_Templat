@@ -67,3 +67,9 @@ An inventory entry records review depth explicitly. Existing suites exercise sel
 | UI | Legacy comparison via route, transport and component source inventory and CANOPY feature matrix. | Physical and cache limitations in ISS-0046. |
 | release/0.8.0-alpha-gpui-rc.1 | Existing native exe and receipt used for visual baseline. | Phase 5 distinct local candidate if gates pass. |
 | CANOPY and MERIDIAN audit records | Historical reports, compatibility, prior limitations, decisions and Git compared with current checkout. | Upstream and dependency discrepancy reconciled. |
+
+## Final re-audit scope
+
+- All native source and test files remain mapped above. Follow-up work exercised the simulated Dashboard and all four routes, resize and scaling events, palette focus, transport generation replacement, authenticated local TCP, USB versus SPP inventory classification, preserved Settings drafts, bounded histories, export collisions, and synthetic LiDAR.
+- Windows captures cover default geometry in live simulation. Automated resize and DPI coverage is independent of the captures. Native appearance switching was observed, while OS-wide theme transitions and every popup/theme combination were outside the live capture sweep.
+- Actual USB, SPP, ESP32 LAN authentication, Wi-Fi peer behavior against firmware, and LiDAR mechanics remain the supervised physical gate. Legacy UI is retained as a reference and its older cache issue is tracked in ISS-0046.
