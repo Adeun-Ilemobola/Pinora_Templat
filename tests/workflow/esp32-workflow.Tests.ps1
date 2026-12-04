@@ -112,3 +112,6 @@ Test-Workflow 'missing artifacts stop workflow' $build @($known) @('firmware-bui
 Test-Workflow 'flash failure stops workflow' $build @($known) @('firmware-build', 'flash COM3 no-monitor') 'flash' 'espflash returned'
 Test-Workflow 'native build failure prevents launch' $build @($known) @('firmware-build', 'flash COM3 no-monitor', 'build-ui dev') 'build-ui' 'native UI build failed'
 Test-Workflow 'launch failure reports flashed firmware and built UI' $build @($known) @('firmware-build', 'flash COM3 no-monitor', 'build-ui dev', 'run-ui dev') 'run-ui' 'app returned exit'
+
+# The last mock deliberately set a failing native exit code. The assertions passed.
+exit 0

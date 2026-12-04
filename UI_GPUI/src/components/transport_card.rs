@@ -401,7 +401,7 @@ impl gpui_kit::Render for TransportCard {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("No serial ports found. Attach an ESP32 over USB and refresh.")
+                            .child("No USB serial ports found. Attach an ESP32 over USB and refresh.")
                     },
                 ))
                 .into_any_element(),

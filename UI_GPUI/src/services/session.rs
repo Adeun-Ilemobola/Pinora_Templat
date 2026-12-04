@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use pinora_protocol::IncomingCommand;
 
 use crate::services::auth_link::{DeviceAuthState, rediscover_command};
-use crate::services::bluetooth_ports::list_bluetooth_ports;
+use crate::services::bluetooth_ports::{list_bluetooth_ports, list_serial_ports};
 use crate::services::device_keys::DeviceKeys;
 use crate::services::mock_transport::MockTransport;
 use crate::services::serial_transport::{ComKind, SerialTransport};
@@ -66,6 +66,13 @@ impl SessionManager {
     ) -> Result<DeviceAuthState, String> {
         let _transition = self.transitions.lock().map_err(|e| e.to_string())?;
         self.close_active(session_gen)?;
+        if !list_serial_ports()?
+            .iter()
+            .any(|port| port.name.eq_ignore_ascii_case(port_name))
+        {
+            return Err(format!("{port_name} is not a detected USB serial port"));
+        }
+        self.ensure_current(session_gen)?;
         let (transport, auth) = SerialTransport::open(
             port_name,
             baud_rate,

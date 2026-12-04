@@ -31,3 +31,8 @@
 - Pruned expanded log rows when the bounded history evicts records or is cleared. Retained expanded rows stay open.
 - Made native startup fail closed until GPUI successfully creates the window. Invalid smoke settings fail immediately with a non-zero exit status.
 - Replaced competing scan callbacks with one coherent background refresh. Recorded the newly found discovery race as ISS-0054.
+
+## 2026-12-03 — Phase 5 re-audit
+
+- Found and corrected ISS-0055, where a Bluetooth or unidentified COM port could enter USB mode. Verified the explicit USB identity check on the open path and kept the outgoing SPP PnP selection separate.
+- Re-ran the workflow scenarios as a separate PowerShell process. The last expected mock failure had left exit code 21 even though the assertions passed. The runner now returns 0 after all 17 scenarios pass and still terminates on assertion errors.

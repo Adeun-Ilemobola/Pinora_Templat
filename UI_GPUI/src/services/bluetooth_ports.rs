@@ -12,7 +12,7 @@ use std::os::windows::process::CommandExt;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serialport::SerialPortType;
+use serialport::{SerialPortInfo, SerialPortType};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -76,32 +76,31 @@ impl<T: Clone> TtlCache<T> {
 #[cfg(windows)]
 static BT_PORT_CACHE: Mutex<TtlCache<Vec<String>>> = Mutex::new(TtlCache::new(CACHE_TTL));
 
-/// Enumerates all host serial ports (blocking; call off the UI thread).
+/// Enumerates positively identified USB COM ports (blocking; call off the UI thread).
 pub fn list_serial_ports() -> Result<Vec<PortInfo>, String> {
     let ports = serialport::available_ports()
         .map_err(|error| format!("Could not list serial ports: {error}"))?;
-    Ok(ports
+    Ok(usb_ports(ports))
+}
+
+fn usb_ports(ports: Vec<SerialPortInfo>) -> Vec<PortInfo> {
+    ports
         .into_iter()
-        .map(|port| {
-            let (detail, is_bluetooth) = match port.port_type {
-                SerialPortType::UsbPort(info) => {
-                    let product = info
-                        .product
-                        .or(info.manufacturer)
-                        .unwrap_or_else(|| format!("USB {:04X}:{:04X}", info.vid, info.pid));
-                    (product, false)
-                }
-                SerialPortType::BluetoothPort => ("Bluetooth SPP".to_string(), true),
-                SerialPortType::PciPort => ("PCI Serial".to_string(), false),
-                SerialPortType::Unknown => ("Serial port".to_string(), false),
+        .filter_map(|port| {
+            let SerialPortType::UsbPort(info) = port.port_type else {
+                return None;
             };
-            PortInfo {
+            let detail = info
+                .product
+                .or(info.manufacturer)
+                .unwrap_or_else(|| format!("USB {:04X}:{:04X}", info.vid, info.pid));
+            Some(PortInfo {
                 name: port.port_name,
                 detail,
-                is_bluetooth,
-            }
+                is_bluetooth: false,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Enumerates paired outgoing Bluetooth Classic SPP COM ports (blocking; call off the UI thread).
@@ -116,17 +115,15 @@ pub fn list_bluetooth_ports(refresh: bool) -> Result<Vec<PortInfo>, String> {
     Ok(ports
         .into_iter()
         .filter(|port| {
-            matches!(port.port_type, SerialPortType::BluetoothPort) || {
-                #[cfg(windows)]
-                {
-                    windows_bt
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(&port.port_name))
-                }
-                #[cfg(not(windows))]
-                {
-                    false
-                }
+            #[cfg(windows)]
+            {
+                windows_bt
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&port.port_name))
+            }
+            #[cfg(not(windows))]
+            {
+                matches!(port.port_type, SerialPortType::BluetoothPort)
             }
         })
         .map(|port| PortInfo {
@@ -178,6 +175,33 @@ fn query_windows_bluetooth_ports() -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_inventory_excludes_bluetooth_and_unidentified_com_ports() {
+        let ports = usb_ports(vec![
+            SerialPortInfo {
+                port_name: "COM1".into(),
+                port_type: SerialPortType::BluetoothPort,
+            },
+            SerialPortInfo {
+                port_name: "COM2".into(),
+                port_type: SerialPortType::Unknown,
+            },
+            SerialPortInfo {
+                port_name: "COM8".into(),
+                port_type: SerialPortType::UsbPort(serialport::UsbPortInfo {
+                    vid: 0x10c4,
+                    pid: 0xea60,
+                    serial_number: None,
+                    manufacturer: None,
+                    product: None,
+                }),
+            },
+        ]);
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0].name, "COM8");
+        assert_eq!(ports[0].detail, "USB 10C4:EA60");
+    }
 
     #[test]
     fn cache_reuses_fresh_values_refetches_stale_and_does_not_cache_errors() {
