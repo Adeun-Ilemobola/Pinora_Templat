@@ -22,34 +22,27 @@ Inspected directly from Cargo registry (`cargo search gpui-kit`, `cargo info gpu
 | `gpui-kit-assets` | `0.11.0` | Embedded SVG icon catalog (complete Lucide icon set via `gpui_kit::assets::Assets` and `gpui_kit::assets::IconName`). |
 
 ### Critical Dependency Rules
-1. Depend ONLY on `gpui-kit = "0.12.0"` (never separately pin `gpui = "0.2.2"` or a conflicting fork).
-2. For headless UI integration tests, enable `gpui-kit = { version = "0.12.0", features = ["test-support"] }` under `[dev-dependencies]` (or a crate feature) and write tests with `#[gpui_kit::test]` importing Kit types explicitly so `gpui_kit::*` doesn't shadow Rust's `#[test]`.
+1. Use the resolved `gpui-kit = "0.11.0"` facade and its bundled GPUI API.
+2. For headless UI integration tests, enable `gpui-kit = { version = "0.11.0", features = ["test-support"] }` under `[dev-dependencies]` and write tests with `#[gpui_kit::test]` importing Kit types explicitly so `gpui_kit::*` doesn't shadow Rust's `#[test]`.
 3. Register `gpui_kit::assets::AllAssets` on `gpui_kit::application().with_assets(gpui_kit::assets::AllAssets)` — verified from `gpui-kit-assets-0.11.0/src/native_assets.rs` and live Windows Phase 2 smoke logs: `Assets` only embeds default component icons, whereas `AllAssets` embeds the full Lucide icon catalog (`circuit-board`, `radar`, `terminal`, `bluetooth`, `wifi`, `cable`, `monitor`, etc.) with zero missing-asset warnings.
 
 ## 2. Official Documentation & Verified Local Source References
 
-- GPUI Kit docs: https://gpui-kit.com/docs/
+- GPUI Kit 0.11.0 docs: https://gpui-kit.com/versions/v0.11.0/docs/
 - GPUI Kit repo & examples: https://github.com/longbridge/gpui-kit
 - GPUI Kit release notes: https://gpui-kit.com/releases/
 - Upstream GPUI context model reference: https://github.com/zed-industries/zed/blob/main/crates/gpui/docs/contexts.md
-- Local inspected sources (exact resolved v0.12.0):
-  - `gpui-kit-0.12.0/Cargo.toml` & `gpui-kit-0.12.0/src/lib.rs`
-  - `gpui-component-0.12.0/src/lib.rs`
-  - `gpui-component-0.12.0/src/theme/{mod.rs,registry.rs,schema.rs,theme_color.rs}`
-  - `gpui-component-0.12.0/src/sidebar/mod.rs`
-  - `gpui-component-0.12.0/src/icon.rs`
-
-*(During Phase 1–5 implementation, exact signatures of additional components — `input`, `select`, `slider`, `switch`, `button`, `virtual_list`, `badge`, `alert`, `collapsible`, `dialog`, `tooltip`, `canvas` — will be inspected from the exact resolved `gpui-component-0.12.0` source before use and appended here.)*
+- Resolved registry manifests and source are under `gpui-kit-0.11.0`, `gpui-component-0.11.0`, `gpui-base-0.11.0` and `gpui-pre-0.3.14`. POLISH verified the Windows target dependency graph against `UI_GPUI/Cargo.lock`.
 
 ## 3. Verified Core Bootstrap & Lifecycle Patterns
 
-### Application Startup & Window Creation (`gpui-kit-0.12.0/src/lib.rs`)
+### Application Startup & Window Creation (`gpui-kit-0.11.0/src/lib.rs`)
 ```rust
 use gpui_kit::{WindowOptions, *};
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
             // Apply persisted Pinora theme palette & mode before opening window
@@ -62,7 +55,7 @@ fn main() {
 ```
 Note: `gpui_kit::open_window` automatically wraps the returned `Entity<V>` inside `gpui_kit::base::Root::new(view, window, cx)`, which is required for GPUI Kit popovers, selects, tooltips, dialogs, and notifications to mount correctly.
 
-### Theme Mutation & OS Appearance Sync (`gpui-component-0.12.0/src/theme/mod.rs`)
+### Theme Mutation & OS Appearance Sync (`gpui-component-0.11.0/src/theme/mod.rs`)
 - **Safe global theme update**: Always use `Theme::update(cx, |theme| { ... })` (never raw `Theme::global_mut(cx)` for color changes). `Theme::update` synchronizes `theme.colors`, `theme.tokens`, rebuilds `gpui-base`'s projection (scrollbars/resize handles), and refreshes every open window automatically.
 - **Mode switching**: `Theme::change(ThemeMode::Dark, Some(window), cx)` or `Theme::sync_system_appearance(Some(window), cx)` when `AppearanceMode::System` is selected; observe live OS changes via `window.observe_window_appearance(...)`.
 - **Reading theme in `render`**: `use gpui_kit::component::ActiveTheme as _;` → `cx.theme().background`, `cx.theme().foreground`, `cx.theme().group_box`, `cx.theme().primary`, `cx.theme().border`, `cx.theme().success`, `cx.theme().warning`, `cx.theme().danger`, etc.
@@ -78,7 +71,7 @@ Note: `gpui_kit::open_window` automatically wraps the returned `Entity<V>` insid
 
 ## 4. GPUI Kit Components Selected for Pinora Studio
 
-| Pinora Need | Selected GPUI Kit `0.12.0` Primitive | Notes |
+| Pinora Need | Selected GPUI Kit `0.11.0` Primitive | Notes |
 |---|---|---|
 | Left navigation rail | `component::sidebar::{Sidebar, SidebarHeader, SidebarGroup, SidebarMenu, SidebarMenuItem, SidebarFooter, SidebarToggleButton}` | Native collapsible icon/expanded sidebar |
 | Top bar & status footer | `component::title_bar` / styled header + `component::status_bar` | Persistent breadcrumb, connection/auth pill, theme switcher |
@@ -93,7 +86,7 @@ Note: `gpui_kit::open_window` automatically wraps the returned `Entity<V>` insid
 | 5,000-entry log list | `component::virtual_list::{v_virtual_list, VirtualListScrollHandle}` | Native virtualized rendering for O(visible) frame cost |
 | Loading & empty states | `component::skeleton::Skeleton`, `component::empty::Empty` | Waiting for system stats, empty dashboard/LiDAR/logs |
 | Dividers & scroll areas | `component::separator`, `component::scroll::ScrollableElement` | Consistent desktop scrollbars & section separation |
-| Icons | `assets::IconName` + `component::Icon` | Full Lucide catalog via `gpui-kit-assets 0.12.0` |
+| Icons | `assets::IconName` + `component::Icon` | Full Lucide catalog via `gpui-kit-assets 0.11.0` |
 
 ## 5. Phase 1 Verification Notes (To Be Completed Upon First Build)
 

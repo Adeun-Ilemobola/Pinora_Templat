@@ -1,5 +1,21 @@
 # Issue Register — Operation MERIDIAN
 
+## Active operation POLISH (ISS-0047–ISS-0053)
+
+POLISH subtotal **7 Open** (1 High, 5 Medium, 1 Low). Across recorded operations there are **53** issues (44 Verified, 1 Partially Fixed, 8 Open). ISS-0046 continues to cover the physical ESP32 bench and legacy Cargo cache limitation.
+
+| ID | Severity | Type / Category | Confidence | Phase | Status | Summary |
+|---|---|---|---|---|---|---|
+| [ISS-0047](../issues/medium/ISS-0047.md) | Medium | Defect / workflow | High | POLISH 1 | Open | Root tooling still defaults to the legacy desktop |
+| [ISS-0048](../issues/medium/ISS-0048.md) | Medium | Improvement / visual | High | POLISH 2 | Open | Fixed dimensions crowd page contents at smaller sizes |
+| [ISS-0049](../issues/high/ISS-0049.md) | High | Defect / session lifetime | High | POLISH 3 | Open | Stale background operations can touch a replacement transport |
+| [ISS-0050](../issues/medium/ISS-0050.md) | Medium | Defect / state synchronization | High | POLISH 3 | Open | Dashboard transport defaults can go stale after a settings change |
+| [ISS-0051](../issues/medium/ISS-0051.md) | Medium | Defect / export reliability | High | POLISH 3 | Open | Repeating a Logs export can overwrite the previous file |
+| [ISS-0052](../issues/low/ISS-0052.md) | Low | Defect / bounded view state | High | POLISH 4 | Open | Expanded log IDs outlive retained records |
+| [ISS-0053](../issues/medium/ISS-0053.md) | Medium | Defect / startup verification | High | POLISH 4 | Open | A native window creation failure can exit with success |
+
+## Historical MERIDIAN record
+
 **Status Legend**: `Verified` (implemented and verified by automated checks/inspection), `Partially Fixed` (all offline-safe portions fixed & verified; online-only follow-up explicitly documented).
 
 Total issues: **41** (`ISS-0001`–`ISS-0041`) — **40 Verified**, **1 Partially Fixed (`ISS-0036`)**, **0 Open**.

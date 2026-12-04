@@ -1,5 +1,16 @@
 # Operation MERIDIAN — Material Architectural & Scope Decisions
 
+## Operation POLISH decisions
+
+| ID | Date | Decision | Evidence |
+|---|---|---|---|
+| DEC-P01 | 2026-12-03 | Preserve the resolved GPUI Kit 0.11.0 stack and direct protocol integration. | Windows locked Cargo metadata, source and checks; DEC-C09. |
+| DEC-P02 | 2026-12-03 | Retain one AppState and managed background transports. Check generation before backend side effects. | ISS-0049. |
+| DEC-P03 | 2026-12-03 | Use an explicit guarded flash-and-run command and provide build-all-only for compilation callers. | ISS-0047 and compatibility C-10/C-17. |
+| DEC-P04 | 2026-12-03 | Preserve initial firmware and LiDAR edits outside POLISH checkpoints. | Starting SHA-256 fingerprints and protected tree objects in the POLISH Git ledger. |
+
+## Historical MERIDIAN decisions
+
 | ID | Date | Decision | Rationale & Trade-offs | Alternatives Rejected |
 |---|---|---|---|---|
 | **DEC-M01** | 2026-11-28 | Preserve `ISS-0001`–`ISS-0013` IDs and archive 2026-11-05 UI audit snapshot to `audit/archive/ui-audit-2026-11-05/` | Complies with Framework V4 Sections 0 & 4 (never reuse/renumber IDs or overwrite prior operations). New full-codebase issues begin at `ISS-0014`. | Overwriting prior UI audit files or creating a disconnected second audit root. |

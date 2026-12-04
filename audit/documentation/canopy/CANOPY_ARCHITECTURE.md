@@ -1,14 +1,14 @@
 # Operation CANOPY — Target Native GPUI Architecture (`UI_GPUI/`)
 
 - **Operation ID**: `CANOPY-2026-12-03`
-- **Language & Stack**: Native Rust (edition 2024), `gpui-kit 0.12.0`, `pinora-protocol` (path `../protocol`, feature `auth`), `serialport 4.10`, `serde` / `serde_json`, `chrono`, `getrandom`, `dirs`, `log` / `env_logger`.
+- **Delivered Language & Stack**: Native Rust (edition 2024), `gpui-kit 0.11.0` (see DEC-C09), `pinora-protocol` (path `../protocol`, feature `auth`), `serialport 4.10`, `serde` / `serde_json`, `chrono`, `getrandom`, `dirs`, `log` / `env_logger`.
 
 ## 1. Design Goals & Alternatives Evaluated
 
 ### Architectural Alternatives Considered
 1. **Multi-crate Cargo workspace at repo root** — *Rejected (`DEC-C01`)*. The repo intentionally has no root Cargo workspace (`README.md`, `Firmware_Templates/` uses `esp-1.93` + `build-std`, `UI/src-tauri/` has its own `Cargo.lock`). Adding a root workspace risks breaking ESP32 or legacy Tauri tooling. Standalone `UI_GPUI/Cargo.toml` + `UI_GPUI/Cargo.lock` with `pinora-protocol = { path = "../protocol", features = ["auth"] }` has zero blast radius.
 2. **Per-module GPUI `Entity<T>` micro-stores** — *Rejected (`DEC-C02`)*. Wrapping every module struct and field in its own GPUI `Entity` mirrors browser Zustand fragmentation and complicates ownership/subscriptions. Instead, one authoritative `Entity<AppState>` owns domain state (`session`, `system_info`, `registry`, `logs`, `console`, `auth`, `settings`), while individual GPUI Kit widgets (`InputState`, `SelectState`, `SliderState`) keep their own local retained `Entity` handles owned by their parent view.
-3. **Separate raw `gpui` + `gpui-component` dependencies** — *Rejected (`DEC-C03`)*. `gpui-kit 0.12.0` pins exact matching `gpui-pre =0.3.15`, `gpui-base 0.12.0`, `gpui-component 0.12.0`, and `gpui-kit-assets 0.12.0` under one dependency, preventing duplicate incompatible GPUI versions.
+3. **Separate raw `gpui` + `gpui-component` dependencies** — *Rejected (`DEC-C03`)*. The original plan evaluated `gpui-kit 0.12.0` and its matching stack. Phase 1 selected `gpui-kit 0.11.0` with `gpui-pre =0.3.14`, `gpui-base 0.11.0`, `gpui-component 0.11.0` and `gpui-kit-assets 0.11.0` under one dependency (`DEC-C09`).
 
 ## 2. Target Directory Layout (`UI_GPUI/`)
 

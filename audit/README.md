@@ -1,5 +1,29 @@
 # Pinora Studio — Audit & Engineering Control Root
 
+## Active operation POLISH
+
+- Operation ID POLISH-2026-12-03
+- Branch feature/ui-gpui-migration
+- Source version 0.8.0-alpha
+- Status Phase 0 baseline and repair plan. The seven new findings include one high, five medium and one low. The repository issue register contains 53 historical and active issue records.
+- Protected paths UI, Firmware_Templates and protocol. Preserve the maintainer's existing LiDAR changes and local CANOPY release.
+
+- [BUILD_WORKFLOW.md](documentation/polish/BUILD_WORKFLOW.md)
+- [GIT_CHECKPOINTS.md](documentation/polish/GIT_CHECKPOINTS.md)
+- [POLISH_ARCHITECTURE.md](documentation/polish/POLISH_ARCHITECTURE.md)
+- [POLISH_AUDIT_REPORT.md](documentation/polish/POLISH_AUDIT_REPORT.md)
+- [POLISH_CLEANUP_LOG.md](documentation/polish/POLISH_CLEANUP_LOG.md)
+- [POLISH_COVERAGE_MAP.md](documentation/polish/POLISH_COVERAGE_MAP.md)
+- [POLISH_PHASE_PLAN.md](documentation/polish/POLISH_PHASE_PLAN.md)
+- [POLISH_PROGRESS_LOG.md](documentation/polish/POLISH_PROGRESS_LOG.md)
+- [POLISH_REPAIR_EVIDENCE.md](documentation/polish/POLISH_REPAIR_EVIDENCE.md)
+- [POLISH_REQUIREMENTS.md](documentation/polish/POLISH_REQUIREMENTS.md)
+- [POLISH_SIMPLIFICATION_PLAN.md](documentation/polish/POLISH_SIMPLIFICATION_PLAN.md)
+- [POLISH_TEST_REPORT.md](documentation/polish/POLISH_TEST_REPORT.md)
+- [UI_VISUAL_REVIEW.md](documentation/polish/UI_VISUAL_REVIEW.md)
+
+---
+
 ## Active Operation: Operation CANOPY (Native GPUI Migration)
 
 - **Operation Codename**: `CANOPY`

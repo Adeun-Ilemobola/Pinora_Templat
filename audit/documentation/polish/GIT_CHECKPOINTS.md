@@ -1,0 +1,23 @@
+# POLISH Git checkpoints
+
+Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and upstream cdf3ca74c6ff6b14a6a86a4885f967b7bc5c8941. origin fetch and push are https://github.com/Adeun-Ilemobola/Pinora_Templat.git. The sandbox DNS request failed. A permitted host git ls-remote independently verified the exact migration ref at that SHA. No staged changes existed at startup.
+
+| Protected path | Starting HEAD tree |
+|---|---|
+| Firmware_Templates | 69b89e2e73631d493b41d17d83c0b2b64dc39ae3 |
+| UI | 239e6408cfc311559bdb0610f8d0be20a59d63b7 |
+| protocol | 8d07dbee70e1b0839729ba716eb23a5a3fef3bbf |
+
+| Starting status | File | SHA-256 |
+|---|---|---|
+| Modified | Firmware_Templates/BLUETOOTH_TRANSPORT.md | 132FDC72251D4A295254E6E1623B120F14049C5BFAFC61A1D984DF1A09220FFC |
+| Modified | Firmware_Templates/sdkconfig.defaults | DF993B10FDC4B37D42FBF796C680B07904C3670A341F88C02947CB57FCED8E4F |
+| Modified | Firmware_Templates/src/core/transport/bluetooth.rs | FE13BAB375F01BDBACAC8541F31C7C990AE350077912A39D5E124E164BBDF3C4 |
+| Modified | UI_GPUI/src/pages/lidar.rs | 16F3666275740E79D9F30A67DDB988C1BD526706EB9BDE6BBEC51EB72436684E |
+| Modified | UI_GPUI/tests/lidar_viz_and_bench.rs | BB6429B7203EF065EE3BF12032EEB8BB2AD3721AA7258EB5593C4B38F27E61DB |
+| Untracked | PINORA_GPUI_MIGRATION_MASTER_PROMPT.md | 2B1864CCD015654031C9335B4FD54AFACA77609704038314F12CC768FCC60E88 |
+| Untracked | audit.zip | 2E5B76DD6C0A6E6A592E320B0172B33F30B1256E48B6C3B7369863A937FCF950 |
+
+| Phase | Commit | Remote verification |
+|---|---|---|
+| 0 | Phase 0 audit checkpoint | Receipt recorded with the next checkpoint |
