@@ -139,6 +139,7 @@ fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
             window.find("shell-status-summary").label(),
             Some("route:dashboard|sidebar:expanded|appearance:system|palette:pinora-sage")
         );
+        assert!(window.try_find("sidebar-connection-status").is_some());
 
         // Navigate via real Sidebar menu item clicks while expanded
         window.click("0-0-1", cx);
@@ -177,6 +178,7 @@ fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
         // Toggle sidebar collapse via SidebarToggleButton ("collapse")
         window.click("collapse", cx);
         assert!(shell.read(cx).settings(cx).sidebar_collapsed);
+        assert!(window.try_find("sidebar-connection-status").is_none());
         assert_eq!(
             window.find("shell-status-summary").label(),
             Some("route:settings|sidebar:collapsed|appearance:system|palette:pinora-sage")
@@ -185,6 +187,7 @@ fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
         // Expand sidebar back
         window.click("collapse", cx);
         assert!(!shell.read(cx).settings(cx).sidebar_collapsed);
+        assert!(window.try_find("sidebar-connection-status").is_some());
         assert_eq!(
             window.find("shell-status-summary").label(),
             Some("route:settings|sidebar:expanded|appearance:system|palette:pinora-sage")

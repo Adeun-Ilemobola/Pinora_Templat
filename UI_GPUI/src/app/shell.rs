@@ -19,7 +19,9 @@ use gpui_kit::{
         tag::Tag,
         v_flex,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
 use crate::{
@@ -263,6 +265,8 @@ impl AppShell {
 
         let footer = SidebarFooter::new().collapsed(collapsed).p_3().child(
             v_flex()
+                .id("sidebar-connection-status")
+                .test_support()
                 .w_full()
                 .p_3()
                 .gap_1()
@@ -329,7 +333,7 @@ impl AppShell {
             .collapsible(SidebarCollapsible::Icon)
             .collapsed(collapsed)
             .header(header)
-            .footer(footer)
+            .when(!collapsed, |sidebar| sidebar.footer(footer))
             .child(SidebarGroup::new("Workspace").child(workspace_menu))
     }
 
