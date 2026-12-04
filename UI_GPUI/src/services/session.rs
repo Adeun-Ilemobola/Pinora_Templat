@@ -1,6 +1,7 @@
 //! Unified [`SessionManager`] owning at most one active hardware/simulated transport
 //! and coordinating paired-device keys, command dispatch, and clean shutdown.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use pinora_protocol::IncomingCommand;
@@ -22,7 +23,9 @@ enum ActiveTransport {
 /// Thread-safe backend session controller shared by [`crate::state::AppState`]
 /// and background connection workers.
 pub struct SessionManager {
-    active: Mutex<Option<ActiveTransport>>,
+    generation: AtomicU64,
+    transitions: Mutex<()>,
+    active: Mutex<Option<(u64, ActiveTransport)>>,
     keys: Arc<Mutex<DeviceKeys>>,
     events_tx: mpsc::Sender<TransportEvent>,
 }
@@ -32,6 +35,8 @@ impl SessionManager {
         let (events_tx, events_rx) = mpsc::channel();
         (
             Self {
+                generation: AtomicU64::new(0),
+                transitions: Mutex::new(()),
                 active: Mutex::new(None),
                 keys: Arc::new(Mutex::new(keys)),
                 events_tx,
@@ -40,11 +45,16 @@ impl SessionManager {
         )
     }
 
-    /// Shuts down any active transport outside the session mutex so reader/accept
-    /// thread joins never deadlock.
-    pub fn disconnect(&self) {
-        let previous = self.active.lock().ok().and_then(|mut guard| guard.take());
-        drop(previous);
+    /// Invalidates queued work immediately without waiting on port I/O.
+    pub(crate) fn select_generation(&self, generation: u64) {
+        self.generation.store(generation, Ordering::Release);
+    }
+
+    /// Serializes transport replacement and shutdown on the background worker.
+    pub(crate) fn disconnect(&self, generation: u64) {
+        if let Ok(_transition) = self.transitions.lock() {
+            let _ = self.close_active(generation);
+        }
     }
 
     /// Opens a USB Serial port (with DTR/RTS reset pulse) and sends `Rediscover`.
@@ -54,7 +64,8 @@ impl SessionManager {
         baud_rate: u32,
         session_gen: u64,
     ) -> Result<DeviceAuthState, String> {
-        self.disconnect();
+        let _transition = self.transitions.lock().map_err(|e| e.to_string())?;
+        self.close_active(session_gen)?;
         let (transport, auth) = SerialTransport::open(
             port_name,
             baud_rate,
@@ -65,10 +76,10 @@ impl SessionManager {
         )
         .map_err(|err| err.to_string())?;
 
-        if let Err(err) = transport.send_command(&rediscover_command()) {
+        self.install(session_gen, ActiveTransport::Serial(transport))?;
+        if let Err(err) = self.request_rediscovery(session_gen, None) {
             log::warn!("Rediscovery request after USB Serial connect failed: {err}");
         }
-        self.install(ActiveTransport::Serial(transport))?;
         let _ = self.events_tx.send(TransportEvent {
             session_gen,
             payload: TransportEventPayload::Auth(auth.clone()),
@@ -84,6 +95,8 @@ impl SessionManager {
         port_name: &str,
         session_gen: u64,
     ) -> Result<DeviceAuthState, String> {
+        let _transition = self.transitions.lock().map_err(|e| e.to_string())?;
+        self.close_active(session_gen)?;
         let available = list_bluetooth_ports(false)?;
         if !available
             .iter()
@@ -94,7 +107,7 @@ impl SessionManager {
             ));
         }
 
-        self.disconnect();
+        self.ensure_current(session_gen)?;
         let (transport, auth) = SerialTransport::open(
             port_name,
             115_200,
@@ -105,10 +118,10 @@ impl SessionManager {
         )
         .map_err(|err| format!("Bluetooth SPP connection failed: {err}"))?;
 
-        if let Err(err) = transport.send_command(&rediscover_command()) {
+        self.install(session_gen, ActiveTransport::Serial(transport))?;
+        if let Err(err) = self.request_rediscovery(session_gen, None) {
             log::warn!("Rediscovery request after Bluetooth connect failed: {err}");
         }
-        self.install(ActiveTransport::Serial(transport))?;
         let _ = self.events_tx.send(TransportEvent {
             session_gen,
             payload: TransportEventPayload::Auth(auth.clone()),
@@ -123,7 +136,8 @@ impl SessionManager {
         bind: Option<&str>,
         session_gen: u64,
     ) -> Result<WifiListenerStatus, String> {
-        self.disconnect();
+        let _transition = self.transitions.lock().map_err(|e| e.to_string())?;
+        self.close_active(session_gen)?;
         let wifi = WifiTransport::start(
             port,
             bind,
@@ -132,17 +146,18 @@ impl SessionManager {
             self.events_tx.clone(),
         )?;
         let status = wifi.status();
-        self.install(ActiveTransport::Wifi(wifi))?;
+        self.install(session_gen, ActiveTransport::Wifi(wifi))?;
         Ok(status)
     }
 
     /// Connects the opt-in deterministic simulated ESP32 transport (always badged `Simulated`).
     pub fn connect_simulated(&self, session_gen: u64) -> Result<DeviceAuthState, String> {
-        self.disconnect();
+        let _transition = self.transitions.lock().map_err(|e| e.to_string())?;
+        self.close_active(session_gen)?;
         let (mock, auth) =
             MockTransport::connect(session_gen, Arc::clone(&self.keys), self.events_tx.clone())?;
-        mock.send_command(&rediscover_command())?;
-        self.install(ActiveTransport::Simulated(Box::new(mock)))?;
+        self.install(session_gen, ActiveTransport::Simulated(Box::new(mock)))?;
+        self.request_rediscovery(session_gen, None)?;
         let _ = self.events_tx.send(TransportEvent {
             session_gen,
             payload: TransportEventPayload::Auth(auth.clone()),
@@ -150,38 +165,46 @@ impl SessionManager {
         Ok(auth)
     }
 
-    /// Sends a typed [`IncomingCommand`] over whichever transport is currently active.
-    pub fn send_command(&self, command: &IncomingCommand) -> Result<(), String> {
-        let guard = self.active.lock().map_err(|e| e.to_string())?;
-        match guard.as_ref() {
-            Some(ActiveTransport::Serial(s)) => s.send_command(command),
-            Some(ActiveTransport::Wifi(w)) => w.send_command(command),
-            Some(ActiveTransport::Simulated(m)) => m.send_command(command),
-            None => Err("No active device connection".into()),
-        }
+    /// Sends only to the connection from which the command was queued.
+    pub(crate) fn send_command(
+        &self,
+        generation: u64,
+        wifi_peer: Option<u64>,
+        command: &IncomingCommand,
+    ) -> Result<(), String> {
+        self.with_active(generation, |transport| match transport {
+            ActiveTransport::Serial(serial) => serial.send_command(command),
+            ActiveTransport::Wifi(wifi) => {
+                let peer = wifi_peer.ok_or("No authenticated Wi-Fi device connected")?;
+                wifi.send_command(peer, command)
+            }
+            ActiveTransport::Simulated(mock) => mock.send_command(command),
+        })
     }
 
     /// Sends `Rediscover` on the active transport (used after Wi-Fi peer connects).
-    pub fn request_rediscovery(&self) -> Result<(), String> {
-        self.send_command(&rediscover_command())
+    pub(crate) fn request_rediscovery(
+        &self,
+        generation: u64,
+        wifi_peer: Option<u64>,
+    ) -> Result<(), String> {
+        self.send_command(generation, wifi_peer, &rediscover_command())
     }
 
     /// Requests device key provisioning over USB Serial only.
-    pub fn provision_device_key(&self) -> Result<(), String> {
-        let guard = self.active.lock().map_err(|e| e.to_string())?;
-        match guard.as_ref() {
-            Some(ActiveTransport::Serial(s)) => s.provision_device_key(),
+    pub(crate) fn provision_device_key(&self, generation: u64) -> Result<(), String> {
+        self.with_active(generation, |transport| match transport {
+            ActiveTransport::Serial(s) => s.provision_device_key(),
             _ => Err("Connect to the device over USB serial to pair it".into()),
-        }
+        })
     }
 
     /// Requests clearing the device key on the ESP32 over USB Serial only.
-    pub fn clear_device_key(&self) -> Result<(), String> {
-        let guard = self.active.lock().map_err(|e| e.to_string())?;
-        match guard.as_ref() {
-            Some(ActiveTransport::Serial(s)) => s.clear_device_key(),
+    pub(crate) fn clear_device_key(&self, generation: u64) -> Result<(), String> {
+        self.with_active(generation, |transport| match transport {
+            ActiveTransport::Serial(s) => s.clear_device_key(),
             _ => Err("Connect to the device over USB serial to clear its key".into()),
-        }
+        })
     }
 
     /// Returns the IDs (never the secrets) of all paired devices known to this desktop.
@@ -200,28 +223,74 @@ impl SessionManager {
             .remove(device_id)
     }
 
-    pub fn wifi_status(&self) -> WifiListenerStatus {
-        let Ok(guard) = self.active.lock() else {
-            return WifiListenerStatus::stopped();
-        };
-        match guard.as_ref() {
-            Some(ActiveTransport::Wifi(w)) => w.status(),
-            _ => WifiListenerStatus::stopped(),
+    fn ensure_current(&self, generation: u64) -> Result<(), String> {
+        if self.generation.load(Ordering::Acquire) == generation {
+            Ok(())
+        } else {
+            Err("The device connection changed before the operation completed".into())
         }
     }
 
-    fn install(&self, transport: ActiveTransport) -> Result<(), String> {
+    fn with_active(
+        &self,
+        generation: u64,
+        action: impl FnOnce(&ActiveTransport) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let guard = self.active.lock().map_err(|e| e.to_string())?;
+        self.ensure_current(generation)?;
+        let (_, transport) = guard
+            .as_ref()
+            .filter(|(installed, _)| *installed == generation)
+            .ok_or("No active device connection")?;
+        action(transport)
+    }
+
+    fn close_active(&self, generation: u64) -> Result<(), String> {
         let previous = {
             let mut guard = self.active.lock().map_err(|e| e.to_string())?;
-            guard.replace(transport)
+            self.ensure_current(generation)?;
+            guard.take()
+        };
+        // Port closure and thread joins can block. Leave the active slot unlocked.
+        drop(previous);
+        self.ensure_current(generation)
+    }
+
+    fn install(&self, generation: u64, transport: ActiveTransport) -> Result<(), String> {
+        let previous = {
+            let mut guard = self.active.lock().map_err(|e| e.to_string())?;
+            self.ensure_current(generation)?;
+            guard.replace((generation, transport))
         };
         drop(previous);
         Ok(())
     }
 }
 
-impl Drop for SessionManager {
-    fn drop(&mut self) {
-        self.disconnect();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_workers_cannot_command_or_close_the_replacement_transport() {
+        let (session, _events) = SessionManager::new(DeviceKeys::default());
+        session.select_generation(1);
+        session.connect_simulated(1).unwrap();
+        session.request_rediscovery(1, None).unwrap();
+
+        session.select_generation(2);
+        assert!(session.request_rediscovery(1, None).is_err());
+
+        session.select_generation(3);
+        session.connect_simulated(3).unwrap();
+        session.disconnect(2);
+        assert!(session.connect_simulated(1).is_err());
+        assert!(session.provision_device_key(1).is_err());
+        assert!(session.clear_device_key(1).is_err());
+        session.request_rediscovery(3, None).unwrap();
+
+        session.select_generation(4);
+        session.disconnect(4);
+        assert!(session.request_rediscovery(4, None).is_err());
     }
 }

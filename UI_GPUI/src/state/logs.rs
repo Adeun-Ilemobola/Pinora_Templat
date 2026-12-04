@@ -2,6 +2,7 @@
 //! haystacks, JSON export, and bounded raw device console history.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use pinora_protocol::{
@@ -116,7 +117,7 @@ pub struct LogSummary {
 pub struct LogRecord {
     pub receipt_id: u64,
     pub received_at_ms: i64,
-    pub message: ProtocolMessage,
+    pub message: Arc<ProtocolMessage>,
     pub summary: LogSummary,
     search_haystack: String,
 }
@@ -149,7 +150,7 @@ impl LogRecord {
 
     /// Formats the raw wire JSON for expanded inspection.
     pub fn pretty_json(&self) -> String {
-        serde_json::to_string_pretty(&self.message)
+        serde_json::to_string_pretty(self.message.as_ref())
             .unwrap_or_else(|err| format!("{{\"error\": \"{err}\"}}"))
     }
 }
@@ -367,7 +368,7 @@ impl LogHistory {
         self.entries.push_back(LogRecord {
             receipt_id,
             received_at_ms,
-            message,
+            message: Arc::new(message),
             summary,
             search_haystack,
         });
@@ -394,6 +395,24 @@ impl LogHistory {
     /// Exports the retained history in the exact legacy JSON format:
     /// `[{"received": "<ISO-8601 UTC>", "message": <ProtocolMessage>}, ...]`.
     pub fn export_json(&self) -> Result<String, String> {
+        self.export_snapshot().to_json()
+    }
+
+    pub(crate) fn export_snapshot(&self) -> LogExport {
+        LogExport(
+            self.entries
+                .iter()
+                .map(|record| (record.received_at_ms, Arc::clone(&record.message)))
+                .collect(),
+        )
+    }
+}
+
+/// A point-in-time history view that can be encoded on a background worker.
+pub(crate) struct LogExport(Vec<(i64, Arc<ProtocolMessage>)>);
+
+impl LogExport {
+    pub(crate) fn to_json(&self) -> Result<String, String> {
         #[derive(Serialize)]
         struct ExportRow<'a> {
             received: Option<String>,
@@ -401,12 +420,12 @@ impl LogHistory {
         }
 
         let rows: Vec<ExportRow<'_>> = self
-            .entries
+            .0
             .iter()
-            .map(|rec| ExportRow {
-                received: DateTime::<Utc>::from_timestamp_millis(rec.received_at_ms)
+            .map(|(received_at, message)| ExportRow {
+                received: DateTime::<Utc>::from_timestamp_millis(*received_at)
                     .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Millis, true)),
-                message: &rec.message,
+                message,
             })
             .collect();
 

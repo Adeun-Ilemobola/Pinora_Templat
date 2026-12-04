@@ -11,7 +11,7 @@ use gpui_kit::{
         alert::Alert,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::{Input, InputState},
+        input::{Input, InputEvent, InputState},
         select::{SearchableVec, Select, SelectState},
         tag::Tag,
         v_flex,
@@ -21,7 +21,7 @@ use gpui_kit::{
 use pinora_protocol::bluetooth_config::{DEVICE_NAME, SERVICE_NAME};
 use pinora_protocol::wifi_config::DESKTOP_PORT;
 
-use crate::settings::{SUPPORTED_BAUD_RATES, TransportKind};
+use crate::settings::{AppSettings, SUPPORTED_BAUD_RATES, TransportKind};
 use crate::state::{AppState, ConnectionStatus};
 
 /// Validates a user-entered TCP listener port string (`1..=65535`).
@@ -32,7 +32,7 @@ pub fn parse_wifi_port(raw: &str) -> Option<u16> {
 /// Interactive GPUI view for connecting/disconnecting any supported Pinora transport.
 pub struct TransportCard {
     state: Entity<AppState>,
-    selected_mode: TransportKind,
+    mode_override: Option<TransportKind>,
     serial_select: Entity<SelectState<SearchableVec<SharedString>>>,
     bt_select: Entity<SelectState<SearchableVec<SharedString>>>,
     baud_select: Entity<SelectState<SearchableVec<SharedString>>>,
@@ -46,10 +46,6 @@ pub struct TransportCard {
 impl TransportCard {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial_settings = state.read(cx).settings().clone();
-        let initial_mode = state
-            .read(cx)
-            .active_transport()
-            .unwrap_or(initial_settings.default_transport);
         let initial_baud_idx = SUPPORTED_BAUD_RATES
             .iter()
             .position(|&b| b == initial_settings.default_baud_rate)
@@ -84,15 +80,10 @@ impl TransportCard {
             )
         });
 
-        let default_port = if initial_settings.default_wifi_port >= 1 {
-            initial_settings.default_wifi_port
-        } else {
-            DESKTOP_PORT
-        };
         let wifi_port_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(DESKTOP_PORT.to_string())
-                .default_value(default_port.to_string())
+                .default_value(initial_settings.default_wifi_port.to_string())
         });
         let wifi_bind_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -100,16 +91,20 @@ impl TransportCard {
                 .default_value(initial_settings.default_wifi_bind.clone())
         });
 
-        let sub = cx.observe(&state, |this, state, cx| {
-            let s = state.read(cx);
-            if let Some(active) = s.active_transport() {
-                this.selected_mode = active;
-            } else if this.selected_mode == TransportKind::Simulated
-                && !s.settings().enable_simulation_mode
-            {
-                this.selected_mode = s.settings().default_transport;
+        let mut previous = initial_settings;
+        let sub = cx.observe_in(&state, window, move |this, state, window, cx| {
+            let settings = state.read(cx).settings();
+            if settings != &previous {
+                let settings = settings.clone();
+                this.refresh_defaults(&previous, &settings, window, cx);
+                previous = settings;
             }
             cx.notify();
+        });
+        let port_edits = cx.subscribe(&wifi_port_input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
         });
 
         // Kick off initial off-UI-thread serial & Bluetooth discovery once on startup.
@@ -120,7 +115,7 @@ impl TransportCard {
 
         Self {
             state,
-            selected_mode: initial_mode,
+            mode_override: None,
             serial_select,
             bt_select,
             baud_select,
@@ -128,7 +123,52 @@ impl TransportCard {
             wifi_bind_input,
             last_serial_names: Vec::new(),
             last_bt_names: Vec::new(),
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, port_edits],
+        }
+    }
+
+    fn selected_mode(&self, state: &AppState) -> TransportKind {
+        state
+            .active_transport()
+            .or(self.mode_override)
+            .unwrap_or_else(|| state.settings().default_transport)
+    }
+
+    fn refresh_defaults(
+        &mut self,
+        previous: &AppSettings,
+        current: &AppSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !current.enable_simulation_mode && self.mode_override == Some(TransportKind::Simulated) {
+            self.mode_override = None;
+        }
+        if previous.default_baud_rate != current.default_baud_rate {
+            let old = previous.default_baud_rate.to_string();
+            let new: SharedString = current.default_baud_rate.to_string().into();
+            self.baud_select.update(cx, |select, cx| {
+                if select
+                    .selected_value()
+                    .is_some_and(|value| value.as_ref() == old)
+                {
+                    select.set_selected_value(&new, window, cx);
+                }
+            });
+        }
+        if previous.default_wifi_port != current.default_wifi_port {
+            self.wifi_port_input.update(cx, |input, cx| {
+                if input.value().as_ref() == previous.default_wifi_port.to_string() {
+                    input.set_value(current.default_wifi_port.to_string(), window, cx);
+                }
+            });
+        }
+        if previous.default_wifi_bind != current.default_wifi_bind {
+            self.wifi_bind_input.update(cx, |input, cx| {
+                if input.value().as_ref() == previous.default_wifi_bind {
+                    input.set_value(current.default_wifi_bind.clone(), window, cx);
+                }
+            });
         }
     }
 
@@ -171,7 +211,9 @@ impl TransportCard {
     }
 
     fn on_toggle_connection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let status = self.state.read(cx).status();
+        let state = self.state.read(cx);
+        let status = state.status();
+        let selected_mode = self.selected_mode(state);
         let active_or_listening = matches!(
             status,
             ConnectionStatus::Connected
@@ -183,7 +225,7 @@ impl TransportCard {
             return;
         }
 
-        match self.selected_mode {
+        match selected_mode {
             TransportKind::Serial => {
                 let port = self
                     .serial_select
@@ -232,6 +274,7 @@ impl gpui_kit::Render for TransportCard {
         let theme = cx.theme();
         let s = self.state.read(cx);
         let status = s.status();
+        let selected_mode = self.selected_mode(s);
         let busy = status == ConnectionStatus::Connecting;
         let connected_or_listening = matches!(
             status,
@@ -252,13 +295,12 @@ impl gpui_kit::Render for TransportCard {
             errors.push(err.to_string());
         }
 
-        let display_status = if self.selected_mode == TransportKind::Wifi
-            && status == ConnectionStatus::Disconnected
-        {
-            "Stopped"
-        } else {
-            status.label()
-        };
+        let display_status =
+            if selected_mode == TransportKind::Wifi && status == ConnectionStatus::Disconnected {
+                "Stopped"
+            } else {
+                status.label()
+            };
 
         let status_tag = match status {
             ConnectionStatus::Connected => {
@@ -280,7 +322,7 @@ impl gpui_kit::Render for TransportCard {
             TransportKind::Bluetooth,
             TransportKind::Wifi,
         ];
-        if sim_enabled || self.selected_mode == TransportKind::Simulated {
+        if sim_enabled || selected_mode == TransportKind::Simulated {
             modes.push(TransportKind::Simulated);
         }
 
@@ -288,32 +330,32 @@ impl gpui_kit::Render for TransportCard {
         let serial_selected = self.serial_select.read(cx).selected_value().is_some();
         let bt_selected = self.bt_select.read(cx).selected_value().is_some();
 
-        let action_disabled = busy
-            || (!connected_or_listening
-                && match self.selected_mode {
-                    TransportKind::Serial => !serial_selected,
-                    TransportKind::Bluetooth => !bt_selected,
-                    TransportKind::Wifi => !wifi_port_valid,
-                    TransportKind::Simulated => false,
-                });
+        let action_disabled = !busy
+            && !connected_or_listening
+            && match selected_mode {
+                TransportKind::Serial => !serial_selected,
+                TransportKind::Bluetooth => !bt_selected,
+                TransportKind::Wifi => !wifi_port_valid,
+                TransportKind::Simulated => false,
+            };
 
         let action_label = if busy {
-            "Connecting…"
+            "Cancel connection"
         } else if connected_or_listening {
-            if self.selected_mode == TransportKind::Wifi {
+            if selected_mode == TransportKind::Wifi {
                 "Stop listener"
             } else {
                 "Disconnect"
             }
         } else {
-            match self.selected_mode {
+            match selected_mode {
                 TransportKind::Wifi => "Start listener",
                 TransportKind::Simulated => "Connect simulated ESP32",
                 TransportKind::Serial | TransportKind::Bluetooth => "Connect",
             }
         };
 
-        let mode_controls: gpui_kit::AnyElement = match self.selected_mode {
+        let mode_controls: gpui_kit::AnyElement = match selected_mode {
             TransportKind::Serial => v_flex()
                 .w_full()
                 .gap_3()
@@ -408,6 +450,7 @@ impl gpui_kit::Render for TransportCard {
                         )
                         .child(
                             Input::new(&self.wifi_port_input)
+                                .id("transport-wifi-port")
                                 .disabled(connected_or_listening || busy),
                         ),
                 )
@@ -424,6 +467,7 @@ impl gpui_kit::Render for TransportCard {
                         )
                         .child(
                             Input::new(&self.wifi_bind_input)
+                                .id("transport-wifi-bind")
                                 .disabled(connected_or_listening || busy),
                         ),
                 )
@@ -460,7 +504,7 @@ impl gpui_kit::Render for TransportCard {
         };
 
         let show_refresh = matches!(
-            self.selected_mode,
+            selected_mode,
             TransportKind::Serial | TransportKind::Bluetooth
         );
 
@@ -517,7 +561,7 @@ impl gpui_kit::Render for TransportCard {
                     .gap_2()
                     .child(h_flex().flex_wrap().gap_1p5().children(modes.into_iter().map(
                         |kind| {
-                            let selected = self.selected_mode == kind;
+                            let selected = selected_mode == kind;
                             let icon = match kind {
                                 TransportKind::Serial => IconName::Cable,
                                 TransportKind::Bluetooth => IconName::Bluetooth,
@@ -529,7 +573,8 @@ impl gpui_kit::Render for TransportCard {
                                 .label(kind.label())
                                 .disabled(connected_or_listening || busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.selected_mode = kind;
+                                    let default = this.state.read(cx).settings().default_transport;
+                                    this.mode_override = (kind != default).then_some(kind);
                                     cx.notify();
                                 }));
                             if selected { btn.primary() } else { btn.outline() }
@@ -562,7 +607,7 @@ impl gpui_kit::Render for TransportCard {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.on_toggle_connection(window, cx);
                     }));
-                if connected_or_listening {
+                if connected_or_listening || busy {
                     btn.outline()
                 } else {
                     btn.primary()

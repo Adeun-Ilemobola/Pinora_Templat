@@ -19,3 +19,9 @@
 - Corrected overflowing shell status and sidebar elements, kept route scroll scopes independent, and made palette selection keyboard-interactive. The log display now scales with the viewport and uses a smaller empty state.
 - Gave the LiDAR map a square, responsive viewport and visible keyboard focus. Verified simulation from the real app with a running scan and protocol traffic.
 - Replaced the prior headless resize call with the platform resize simulation so the sweep exercises the requested sizes. All five targeted integration and smoke tests, formatting, native checks and strict Clippy passed.
+
+## 2026-12-03 — Phase 3
+
+- Bound open, disconnect, rediscovery, command, pairing, and key-clear actions to the selected transport generation. The Wi-Fi peer gate rejects obsolete writes after a peer replacement and keeps telemetry and authentication events ordered.
+- Kept Dashboard mode, baud, and untouched Wi-Fi values synchronized with preferences. An edited draft remains independent. Wi-Fi port validity updates as the user types, and the connection button can cancel an in-flight open.
+- Moved JSON encoding and writes to a worker. Export takes a point-in-time history snapshot and claims a new output filename with exclusive creation.

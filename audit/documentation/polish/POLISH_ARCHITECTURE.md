@@ -6,4 +6,6 @@ AppState owns connection status, transport selection for the active session, reg
 
 The direct local protocol crate (auth feature) supplies framing, message types and HMAC. The canvas consumes typed LiDAR telemetry through the registry and keeps independent interaction and range-grid state. The UI build stays on the host toolchain, while firmware runs from Firmware_Templates with its ESP target, pinned IDF dependencies, ldproxy and short configured target path.
 
+Phase 3 immediately invalidates an old transport generation on the GPUI foreground thread. Backend transitions serialize port closure and opening off-thread, and outbound commands and USB key operations validate the selected generation before transport I/O. A Wi-Fi listener also matches the selected peer identifier under its current-peer lock. Peer lifecycle events and telemetry share this lock for ordered delivery. The foreground consumes listener events after installation and retires queued commands when a peer changes.
+
 Sources: [GPUI Kit 0.11 documentation](https://gpui-kit.com/versions/v0.11.0/docs/), [CANOPY protocol map](../canopy/PROTOCOL_INTEGRATION.md), [CANOPY LiDAR design](../canopy/LIDAR_VISUALIZATION.md).

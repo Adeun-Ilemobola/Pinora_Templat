@@ -41,3 +41,9 @@ Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No d
 - `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --test integration_hardening --test ui_smoke` passed all five tests. Verified real headless resize delivery, all route and theme combinations, scaling, keyboard palette activation, and disconnect recovery during a simulated scan.
 - `just check-ui` passed formatting, compile check and strict Clippy. The Windows sandbox copied incremental cache files when hard-link creation was unavailable.
 - The current Windows app rendered all four routes with in-memory simulation and visibly painted LiDAR samples from a simulated scan. See [the visual review](UI_VISUAL_REVIEW.md).
+
+## Phase 3
+
+- `just test-ui` passed 61 tests on the Windows host, including authenticated Wi-Fi loopback and peer replacement, simulated module and LiDAR controls, CANOPY protocol compatibility, Settings persistence, and the new stale-generation, concurrent filename and live preference regressions. The working-tree run included the initial maintainer LiDAR changes.
+- `just check-ui` passed formatting, native compilation and strict Clippy. Rerun on the Windows host allowed the local TCP tests to bind and connect to loopback.
+- The loopback verified signed commands and rejected stale peer work. Device-controlled module responses, LiDAR zoom and ROI, and disconnect during a scan exercised the simulated protocol. Physical USB, Bluetooth, Wi-Fi, and LiDAR remain in ISS-0046.

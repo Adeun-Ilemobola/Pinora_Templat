@@ -48,6 +48,79 @@ fn open_shell(
 }
 
 #[gpui_kit::test]
+fn transport_defaults_update_live_and_preserve_an_edited_wifi_port(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(cx, SettingsStore::in_memory());
+    cx.simulate_window_resize(
+        handle.into(),
+        Size {
+            width: px(1440.0),
+            height: px(1200.0),
+        },
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.navigate(Route::Settings, cx));
+        window.render_frame(cx);
+        window.click("default-transport-Serial", cx);
+        window.click("default-baud-230400", cx);
+        assert_eq!(shell.read(cx).settings(cx).default_baud_rate, 230_400);
+    })
+    .expect("save native Settings preferences");
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.navigate(Route::Dashboard, cx));
+        window.render_frame(cx);
+        assert_eq!(window.find("transport-baud-rate").value(), Some("230400"));
+
+        window.click("transport-mode-wifi", cx);
+        window.click("transport-wifi-port", cx);
+        window.press("ctrl-a", cx);
+        window.input("0", cx);
+    })
+    .expect("edit the retained Dashboard port");
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("transport-connect-action").disabled(),
+            Some(true)
+        );
+        window.press("ctrl-a", cx);
+        window.input("8111", cx);
+    })
+    .expect("correct the port");
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("transport-connect-action").disabled(),
+            Some(true)
+        );
+
+        let state = shell.read(cx).state().clone();
+        state.update(cx, |state, cx| {
+            state.update_settings(
+                |settings| {
+                    settings.default_wifi_port = 8222;
+                    settings.default_wifi_bind = "127.0.0.1".into();
+                },
+                cx,
+            );
+        });
+    })
+    .expect("change defaults while a draft is active");
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("transport-wifi-port").value(), Some("8111"));
+        assert_eq!(
+            window.find("transport-wifi-bind").value(),
+            Some("127.0.0.1")
+        );
+    })
+    .expect("preserve the edited port and adopt the untouched bind address");
+}
+
+#[gpui_kit::test]
 fn shell_navigates_routes_and_toggles_sidebar(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(cx, SettingsStore::in_memory());
 

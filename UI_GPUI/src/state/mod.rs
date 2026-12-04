@@ -70,6 +70,7 @@ pub struct AppState {
 
     auth: DeviceAuthState,
     wifi_status: WifiListenerStatus,
+    wifi_peer: Option<u64>,
     system_info: Option<SystemInfo>,
     registry: ModuleRegistry,
     logs: LogHistory,
@@ -125,6 +126,7 @@ impl AppState {
             command_error: None,
             auth: DeviceAuthState::Idle,
             wifi_status: WifiListenerStatus::stopped(),
+            wifi_peer: None,
             system_info: None,
             registry: ModuleRegistry::default(),
             logs: LogHistory::default(),
@@ -490,29 +492,19 @@ impl AppState {
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
-        self.session_gen += 1;
-        self.status = ConnectionStatus::Disconnected;
-        self.active_transport = None;
-        self.active_target = None;
-        self.status_error = None;
-        self.command_error = None;
-        self.auth = DeviceAuthState::Idle;
-        self.wifi_status = WifiListenerStatus::stopped();
-        self.system_info = None;
-        self.registry.clear();
-        self.command_queue.clear();
-        self.command_in_flight = false;
-
-        let session = Arc::clone(&self.session);
-        cx.background_executor()
-            .spawn(async move {
-                session.disconnect();
-            })
-            .detach();
+        let generation = self.begin_transition(ConnectionStatus::Disconnected, None, None);
+        self.close_session(generation, cx);
 
         // Discard any already-queued events from the ended session.
         self.drain_events(cx);
         cx.notify();
+    }
+
+    fn close_session(&self, generation: u64, cx: &Context<Self>) {
+        let session = Arc::clone(&self.session);
+        cx.background_executor()
+            .spawn(async move { session.disconnect(generation) })
+            .detach();
     }
 
     // ---- Commands & device security ----
@@ -538,15 +530,16 @@ impl AppState {
         };
         self.command_in_flight = true;
         let op_gen = self.session_gen;
+        let wifi_peer = self.wifi_peer;
         let session = Arc::clone(&self.session);
 
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.send_command(&command) })
+                .spawn(async move { session.send_command(op_gen, wifi_peer, &command) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
+                if this.session_gen != op_gen || this.wifi_peer != wifi_peer {
                     return;
                 }
                 this.command_in_flight = false;
@@ -567,7 +560,7 @@ impl AppState {
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.provision_device_key() })
+                .spawn(async move { session.provision_device_key(op_gen) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.session_gen != op_gen {
@@ -589,7 +582,7 @@ impl AppState {
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.clear_device_key() })
+                .spawn(async move { session.clear_device_key(op_gen) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.session_gen != op_gen {
@@ -657,6 +650,10 @@ impl AppState {
     /// Drains up to `MAX_EVENTS_PER_TICK` queued transport events and updates
     /// state in one notification pass.
     pub fn drain_events(&mut self, cx: &mut Context<Self>) -> usize {
+        // A fast peer may emit events before its listener is installed.
+        if self.status == ConnectionStatus::Connecting {
+            return 0;
+        }
         let mut batch = Vec::new();
         if let Ok(rx) = self.events_rx.lock() {
             while batch.len() < MAX_EVENTS_PER_TICK {
@@ -688,6 +685,7 @@ impl AppState {
         target: Option<String>,
     ) -> u64 {
         self.session_gen += 1;
+        self.session.select_generation(self.session_gen);
         self.status = status;
         self.active_transport = transport;
         self.active_target = target;
@@ -695,6 +693,7 @@ impl AppState {
         self.command_error = None;
         self.auth = DeviceAuthState::Idle;
         self.wifi_status = WifiListenerStatus::stopped();
+        self.wifi_peer = None;
         self.system_info = None;
         self.registry.clear();
         self.command_queue.clear();
@@ -730,53 +729,52 @@ impl AppState {
                     self.paired_devices = self.session.list_paired_devices();
                 }
             }
-            TransportEventPayload::WifiPeerConnected { peer } => {
+            TransportEventPayload::WifiPeerConnected { peer, peer_id } => {
                 self.status = ConnectionStatus::Connected;
                 self.wifi_status.connected = true;
+                self.wifi_peer = Some(peer_id);
                 self.active_target = Some(peer);
                 self.status_error = None;
                 self.command_error = None;
+                self.auth = DeviceAuthState::Idle;
                 self.system_info = None;
                 self.registry.clear();
+                self.command_queue.clear();
+                self.command_in_flight = false;
 
                 // Request fresh device topology on peer connect (protocol v1/v2).
                 let session = Arc::clone(&self.session);
+                let generation = self.session_gen;
                 cx.background_executor()
                     .spawn(async move {
-                        if let Err(err) = session.request_rediscovery() {
+                        if let Err(err) = session.request_rediscovery(generation, Some(peer_id)) {
                             log::warn!("Rediscovery after Wi-Fi peer connect failed: {err}");
                         }
                     })
                     .detach();
             }
-            TransportEventPayload::WifiPeerDisconnected => {
-                if self.active_transport == Some(TransportKind::Wifi) {
-                    self.status = ConnectionStatus::Listening;
-                    self.wifi_status.connected = false;
-                    self.active_target = Some(format!(
-                        "{}:{}",
-                        self.wifi_status.bind_address, self.wifi_status.port
-                    ));
-                    self.auth = DeviceAuthState::Idle;
-                    self.system_info = None;
-                    self.registry.clear();
+            TransportEventPayload::WifiPeerDisconnected { peer_id } => {
+                if self.wifi_peer != Some(peer_id) {
+                    return false;
                 }
-            }
-            TransportEventPayload::ConnectionLost { transport, reason } => {
-                self.status = ConnectionStatus::Error;
-                self.active_transport = None;
-                self.active_target = None;
+                self.status = ConnectionStatus::Listening;
+                self.wifi_status.connected = false;
+                self.wifi_peer = None;
+                self.active_target = Some(format!(
+                    "{}:{}",
+                    self.wifi_status.bind_address, self.wifi_status.port
+                ));
                 self.auth = DeviceAuthState::Idle;
-                self.status_error = Some(format!("{} disconnected: {reason}", transport.label()));
+                self.command_error = None;
                 self.system_info = None;
                 self.registry.clear();
-
-                let session = Arc::clone(&self.session);
-                cx.background_executor()
-                    .spawn(async move {
-                        session.disconnect();
-                    })
-                    .detach();
+                self.command_queue.clear();
+                self.command_in_flight = false;
+            }
+            TransportEventPayload::ConnectionLost { transport, reason } => {
+                let generation = self.begin_transition(ConnectionStatus::Error, None, None);
+                self.status_error = Some(format!("{} disconnected: {reason}", transport.label()));
+                self.close_session(generation, cx);
             }
         }
         true

@@ -34,9 +34,9 @@ pub enum TransportEventPayload {
     /// Updated protocol v2 authentication or USB pairing state.
     Auth(DeviceAuthState),
     /// Wi-Fi TCP listener accepted and authenticated an ESP32 peer.
-    WifiPeerConnected { peer: String },
+    WifiPeerConnected { peer: String, peer_id: u64 },
     /// Wi-Fi TCP peer disconnected; listener remains open.
-    WifiPeerDisconnected,
+    WifiPeerDisconnected { peer_id: u64 },
     /// Unexpected fatal transport drop (COM unplug / Bluetooth SPP drop).
     ConnectionLost {
         transport: TransportKind,

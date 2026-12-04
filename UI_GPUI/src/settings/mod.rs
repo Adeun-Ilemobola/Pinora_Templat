@@ -85,6 +85,9 @@ impl AppSettings {
     /// Clamps or normalizes fields loaded from untrusted/older JSON files.
     pub fn sanitize(&mut self) {
         self.schema_version = SETTINGS_SCHEMA_VERSION;
+        if self.default_transport == TransportKind::Simulated && !self.enable_simulation_mode {
+            self.default_transport = TransportKind::default();
+        }
         if !SUPPORTED_BAUD_RATES.contains(&self.default_baud_rate) {
             self.default_baud_rate = 115_200;
         }

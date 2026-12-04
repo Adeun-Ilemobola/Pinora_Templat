@@ -3,7 +3,9 @@
 //! filtering, expandable pretty JSON, native disk export, and history clearing.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use chrono::Utc;
@@ -35,17 +37,55 @@ pub enum LogsTab {
     Console,
 }
 
-/// Writes exported protocol logs JSON atomically to a timestamped file under the
+/// Writes exported protocol logs JSON to a unique timestamped file under the
 /// user's Downloads directory (falling back to `%APPDATA%\PinoraStudio\exports`).
 pub fn export_logs_to_disk(json: &str) -> Result<PathBuf, String> {
     let dir = dirs::download_dir()
         .or_else(|| default_app_data_dir().map(|d| d.join("exports")))
         .unwrap_or_else(std::env::temp_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create export folder: {e}"))?;
-    let stamp = Utc::now().format("%Y-%m-%dT%H-%M-%SZ");
-    let path = dir.join(format!("pinora-logs-{stamp}.json"));
-    std::fs::write(&path, json).map_err(|e| format!("Could not write log export: {e}"))?;
-    Ok(path)
+    let stamp = Utc::now().format("%Y-%m-%dT%H-%M-%S%.3fZ").to_string();
+    write_unique_export(&dir, &stamp, json)
+}
+
+fn write_unique_export(dir: &Path, stamp: &str, json: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create export folder: {e}"))?;
+    for suffix in 0..1024 {
+        let name = if suffix == 0 {
+            format!("pinora-logs-{stamp}.json")
+        } else {
+            format!("pinora-logs-{stamp}-{suffix}.json")
+        };
+        let path = dir.join(name);
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Could not create log export: {error}")),
+        };
+        if let Err(error) = file.write_all(json.as_bytes()) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("Could not write log export: {error}"));
+        }
+        return Ok(path);
+    }
+    Err("Could not find an unused log export filename".into())
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_exports_preserve_the_previous_file_and_report_invalid_destinations() {
+    let timestamp = Utc::now().timestamp_nanos_opt().unwrap();
+    let dir =
+        std::env::temp_dir().join(format!("pinora-export-{}-{timestamp}", std::process::id()));
+    let first = write_unique_export(&dir, "same-timestamp", "first").unwrap();
+    let second = write_unique_export(&dir, "same-timestamp", "second").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "first");
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "second");
+    assert!(write_unique_export(&first, "same-timestamp", "invalid").is_err());
+    std::fs::remove_file(first).unwrap();
+    std::fs::remove_file(second).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 pub struct LogsPage {
@@ -57,6 +97,7 @@ pub struct LogsPage {
     protocol_scroll: VirtualListScrollHandle,
     console_scroll: VirtualListScrollHandle,
     export_notice: Option<Result<String, String>>,
+    export_pending: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -82,6 +123,7 @@ impl LogsPage {
             protocol_scroll: VirtualListScrollHandle::new(),
             console_scroll: VirtualListScrollHandle::new(),
             export_notice: None,
+            export_pending: false,
             _subscriptions: vec![sub_search, sub_state],
         }
     }
@@ -101,14 +143,29 @@ impl LogsPage {
     }
 
     fn export_protocol_logs(&mut self, cx: &mut Context<Self>) {
-        let result = self
-            .state
-            .read(cx)
-            .logs()
-            .export_json()
-            .and_then(|json| export_logs_to_disk(&json))
-            .map(|path| format!("Exported JSON logs to {}", path.display()));
-        self.export_notice = Some(result);
+        if self.export_pending {
+            return;
+        }
+        let snapshot = self.state.read(cx).logs().export_snapshot();
+        self.export_pending = true;
+        self.export_notice = None;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    snapshot
+                        .to_json()
+                        .and_then(|json| export_logs_to_disk(&json))
+                        .map(|path| format!("Exported JSON logs to {}", path.display()))
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.export_pending = false;
+                this.export_notice = Some(result);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -452,8 +509,8 @@ impl Render for LogsPage {
                                         Button::new("logs-export-json")
                                             .outline()
                                             .icon(IconName::Download)
-                                            .label("Export JSON")
-                                            .disabled(total_protocol == 0)
+                                            .label(if self.export_pending { "Exporting…" } else { "Export JSON" })
+                                            .disabled(self.export_pending || total_protocol == 0)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.export_protocol_logs(cx);
                                             })),

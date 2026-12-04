@@ -20,7 +20,7 @@ use pinora_protocol::IncomingCommand;
 use pinora_protocol::framing::{Frame, LineFramer, MAX_AUTH_LINE_BYTES, MAX_LINE_BYTES};
 use pinora_protocol::wifi_config::{DESKTOP_PORT, DEV_TOKEN};
 
-use crate::services::auth_link::{AuthLink, AuthOutcome, DeviceAuthState, LinkKind, random_nonce};
+use crate::services::auth_link::{AuthLink, AuthOutcome, LinkKind, random_nonce};
 use crate::services::device_keys::DeviceKeys;
 use crate::services::line_classifier::{IncomingLine, classify_line};
 use crate::services::{TransportEvent, TransportEventPayload};
@@ -144,11 +144,12 @@ impl WifiTransport {
         }
     }
 
-    pub fn send_command(&self, command: &IncomingCommand) -> Result<(), String> {
+    pub fn send_command(&self, peer_id: u64, command: &IncomingCommand) -> Result<(), String> {
         let mut slot = self.current.lock().map_err(|error| error.to_string())?;
         let session = slot
             .as_mut()
-            .ok_or_else(|| "No authenticated Wi-Fi device connected".to_string())?;
+            .filter(|session| session.peer_id == peer_id)
+            .ok_or("The Wi-Fi device changed before the command was sent")?;
         let wire = session.auth.prepare_outgoing(command)?;
         if let Err(error) = session.writer.write_all(&wire) {
             let _ = session.writer.shutdown(Shutdown::Both);
@@ -159,12 +160,12 @@ impl WifiTransport {
 
     pub fn stop(&mut self) {
         self.running.store(false, Ordering::Release);
-        self.connected.store(false, Ordering::Release);
         if let Ok(mut slot) = self.current.lock()
             && let Some(session) = slot.take()
         {
             let _ = session.writer.shutdown(Shutdown::Both);
         }
+        self.connected.store(false, Ordering::Release);
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
@@ -187,6 +188,17 @@ struct Shared {
     keys: Arc<Mutex<DeviceKeys>>,
     pending: Arc<AtomicUsize>,
     auth_deadline: Duration,
+}
+
+impl Shared {
+    // Peer-scoped events are sent while holding current so replacement cannot
+    // interleave a prior peer's status or telemetry with the new peer's events.
+    fn emit(&self, payload: TransportEventPayload) {
+        let _ = self.events.send(TransportEvent {
+            session_gen: self.session_gen,
+            payload,
+        });
+    }
 }
 
 struct PendingGuard(Arc<AtomicUsize>);
@@ -257,92 +269,54 @@ fn serve_peer(mut stream: TcpStream, peer: std::net::SocketAddr, peer_id: u64, s
         }
     };
 
-    let installed: Result<DeviceAuthState, bool> = {
+    {
         let Ok(mut slot) = shared.current.lock() else {
             return;
         };
         if !shared.running.load(Ordering::Acquire) {
             return;
         }
-        let replaced_old = if let Some(old) = slot.take() {
+        let replaced_peer = slot.take().map(|old| {
             log::info!("Newly authenticated Wi-Fi device replaces previous connection");
             let _ = old.writer.shutdown(Shutdown::Both);
-            true
-        } else {
-            false
-        };
+            old.peer_id
+        });
         let mut session = WifiPeerSession {
             peer_id,
             writer,
             auth: AuthLink::new(LinkKind::Wifi),
         };
-        if let Some(begin) = session.auth.begin(nonce) {
-            if let Err(error) = session.writer.write_all(&begin) {
-                log::warn!("Could not send AuthBegin to {peer}: {error}");
-                Err(replaced_old)
-            } else {
-                let status = session.auth.status();
-                *slot = Some(session);
-                Ok(status)
-            }
-        } else {
-            let status = session.auth.status();
-            *slot = Some(session);
-            Ok(status)
-        }
-    };
-
-    let auth_status = match installed {
-        Ok(status) => status,
-        Err(replaced_old) => {
-            if replaced_old {
-                shared.connected.store(false, Ordering::Release);
-                let _ = shared.events.send(TransportEvent {
-                    session_gen: shared.session_gen,
-                    payload: TransportEventPayload::WifiPeerDisconnected,
-                });
-                let _ = shared.events.send(TransportEvent {
-                    session_gen: shared.session_gen,
-                    payload: TransportEventPayload::Auth(DeviceAuthState::Idle),
-                });
+        if let Some(begin) = session.auth.begin(nonce)
+            && let Err(error) = session.writer.write_all(&begin)
+        {
+            log::warn!("Could not send AuthBegin to {peer}: {error}");
+            shared.connected.store(false, Ordering::Release);
+            if let Some(peer_id) = replaced_peer {
+                shared.emit(TransportEventPayload::WifiPeerDisconnected { peer_id });
             }
             return;
         }
-    };
-
-    shared.connected.store(true, Ordering::Release);
-    log::info!("ESP32 connected via Wi-Fi: {peer}");
-    let _ = shared.events.send(TransportEvent {
-        session_gen: shared.session_gen,
-        payload: TransportEventPayload::WifiPeerConnected {
+        let auth_status = session.auth.status();
+        *slot = Some(session);
+        shared.connected.store(true, Ordering::Release);
+        shared.emit(TransportEventPayload::WifiPeerConnected {
             peer: peer.to_string(),
-        },
-    });
-    let _ = shared.events.send(TransportEvent {
-        session_gen: shared.session_gen,
-        payload: TransportEventPayload::Auth(auth_status),
-    });
-
+            peer_id,
+        });
+        shared.emit(TransportEventPayload::Auth(auth_status));
+    }
+    log::info!("ESP32 connected via Wi-Fi: {peer}");
     read_peer_messages(&mut stream, peer_id, &shared);
 
-    let still_current = match shared.current.lock() {
-        Ok(mut slot) if slot.as_ref().map(|s| s.peer_id) == Some(peer_id) => {
-            *slot = None;
-            true
-        }
-        _ => false,
-    };
-    if still_current {
+    if let Ok(mut slot) = shared.current.lock()
+        && slot
+            .as_ref()
+            .is_some_and(|session| session.peer_id == peer_id)
+    {
+        *slot = None;
         shared.connected.store(false, Ordering::Release);
         log::info!("ESP32 Wi-Fi peer disconnected");
-        let _ = shared.events.send(TransportEvent {
-            session_gen: shared.session_gen,
-            payload: TransportEventPayload::WifiPeerDisconnected,
-        });
-        let _ = shared.events.send(TransportEvent {
-            session_gen: shared.session_gen,
-            payload: TransportEventPayload::Auth(DeviceAuthState::Idle),
-        });
+        shared.emit(TransportEventPayload::WifiPeerDisconnected { peer_id });
     }
 }
 
@@ -417,10 +391,16 @@ fn read_peer_messages(stream: &mut TcpStream, peer_id: u64, shared: &Shared) {
                     };
                     match classify_line(&line) {
                         IncomingLine::Protocol(msg) => {
-                            let _ = shared.events.send(TransportEvent {
-                                session_gen: shared.session_gen,
-                                payload: TransportEventPayload::Protocol(msg),
-                            });
+                            let Ok(slot) = shared.current.lock() else {
+                                return;
+                            };
+                            if !slot
+                                .as_ref()
+                                .is_some_and(|session| session.peer_id == peer_id)
+                            {
+                                return;
+                            }
+                            shared.emit(TransportEventPayload::Protocol(msg));
                         }
                         IncomingLine::Auth(auth_msg) => handle_peer_auth(auth_msg, peer_id, shared),
                         IncomingLine::Console(_) => {
@@ -445,41 +425,32 @@ fn read_peer_messages(stream: &mut TcpStream, peer_id: u64, shared: &Shared) {
 }
 
 fn handle_peer_auth(message: pinora_protocol::AuthMessage, peer_id: u64, shared: &Shared) {
-    let state_events: Vec<DeviceAuthState> = {
-        let Ok(mut slot) = shared.current.lock() else {
-            return;
-        };
-        let Some(session) = slot.as_mut().filter(|s| s.peer_id == peer_id) else {
-            return;
-        };
-        let outcomes = match shared.keys.lock() {
-            Ok(mut keys) => session.auth.on_auth_message(message, &mut keys),
-            Err(_) => return,
-        };
-        let mut states = Vec::new();
-        for outcome in outcomes {
-            match outcome {
-                AuthOutcome::Reply(reply) => {
-                    if let Err(error) = session.writer.write_all(&reply) {
-                        log::warn!("Could not write Wi-Fi auth reply: {error}");
-                    }
-                }
-                AuthOutcome::State(state) => states.push(state),
-            }
-        }
-        states
+    let Ok(mut slot) = shared.current.lock() else {
+        return;
     };
-    for state in state_events {
-        let _ = shared.events.send(TransportEvent {
-            session_gen: shared.session_gen,
-            payload: TransportEventPayload::Auth(state),
-        });
+    let Some(session) = slot.as_mut().filter(|s| s.peer_id == peer_id) else {
+        return;
+    };
+    let outcomes = match shared.keys.lock() {
+        Ok(mut keys) => session.auth.on_auth_message(message, &mut keys),
+        Err(_) => return,
+    };
+    for outcome in outcomes {
+        match outcome {
+            AuthOutcome::Reply(reply) => {
+                if let Err(error) = session.writer.write_all(&reply) {
+                    log::warn!("Could not write Wi-Fi auth reply: {error}");
+                }
+            }
+            AuthOutcome::State(state) => shared.emit(TransportEventPayload::Auth(state)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::auth_link::DeviceAuthState;
     use pinora_protocol::auth::{Decision, DeviceSession, KEY_BYTES, Key, NONCE_BYTES};
     use pinora_protocol::framing::encode_line;
     use pinora_protocol::{
@@ -566,13 +537,13 @@ mod tests {
         reader.read_line(&mut ok_line).expect("read ok");
         assert_eq!(ok_line, "PINORA-AUTH OK\n");
 
-        assert!(
-            recv_until(&rx, Duration::from_secs(2), |p| matches!(
-                p,
-                TransportEventPayload::WifiPeerConnected { .. }
-            ))
-            .is_some()
-        );
+        let Some(TransportEventPayload::WifiPeerConnected { peer_id: first, .. }) =
+            recv_until(&rx, Duration::from_secs(2), |p| {
+                matches!(p, TransportEventPayload::WifiPeerConnected { .. })
+            })
+        else {
+            panic!("first peer did not connect");
+        };
 
         // Complete protocol v2 mutual HMAC handshake
         let mut dev_session = DeviceSession::new(device_id);
@@ -611,10 +582,13 @@ mod tests {
 
         // Desktop sends a command -> arrives signed & verified by DeviceSession
         transport
-            .send_command(&IncomingCommand {
-                id: "led-1".into(),
-                command: ModuleCommand::Led(LedCommandPayload::Toggle {}),
-            })
+            .send_command(
+                first,
+                &IncomingCommand {
+                    id: "led-1".into(),
+                    command: ModuleCommand::Led(LedCommandPayload::Toggle {}),
+                },
+            )
             .expect("send signed cmd");
         let mut cmd_line = String::new();
         reader.read_line(&mut cmd_line).expect("read cmd");
@@ -655,10 +629,20 @@ mod tests {
         assert!(
             recv_until(&rx, Duration::from_secs(2), |p| matches!(
                 p,
-                TransportEventPayload::WifiPeerConnected { .. }
+                TransportEventPayload::WifiPeerConnected { peer_id, .. } if *peer_id != first
             ))
             .is_some()
         );
+        let error = transport
+            .send_command(
+                first,
+                &IncomingCommand {
+                    id: "led-1".into(),
+                    command: ModuleCommand::Led(LedCommandPayload::Toggle {}),
+                },
+            )
+            .expect_err("a retired peer must not send to its replacement");
+        assert!(error.contains("Wi-Fi device changed"));
 
         drop(transport);
     }
