@@ -1,120 +1,110 @@
+# Pinora developer commands. Firmware writes require build-all, flash, or hw-test.
 [windows]
-set shell := ["pwsh", "-NoLogo", "-Command"]
+set shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 
-default:
-    just --list
+default: help
 
+help:
+    @just --list
 
-# ============================================================
-# Development
-# ============================================================
+alias ui := run-ui
+alias dev := run-ui
+alias flash-and-run := build-all
+alias test := test-all
+alias test-tauri := legacy-ui-test-rust
 
-# Check the Rust projects, ensure UI dependencies exist,
-# then launch the Tauri development application.
-dev: check-protocol check-firmware
-    cd UI && bun install --frozen-lockfile
-    cd UI && bun tauri dev
+# Check the Windows, Rust, ESP-IDF and flashing prerequisites. Add "ports" to list USB COM ports.
+doctor $discover="":
+    & ./scripts/pinora-esp32.ps1 -Action Doctor -Discover $env:discover
 
+# Writes hardware: build and flash an ESP32, then build and launch native Pinora Studio.
+build-all $port="" $profile="dev":
+    & ./scripts/pinora-esp32.ps1 -Action BuildAll -Port $env:port -Profile $env:profile
 
-# Run only the UI in development mode.
-ui:
-    cd UI && bun install --frozen-lockfile
-    cd UI && bun tauri dev
+# Compile firmware and native Pinora Studio, with no flash or launch.
+build-all-only profile="dev": build-protocol build-firmware (build-ui profile)
 
+# Build the release firmware ELF using the repository's ESP-IDF configuration.
+build-firmware:
+    cd Firmware_Templates && cargo +esp-1.93 build --locked --release
 
-# Run the UI using an optimized Rust/Tauri build.
-ui-release:
-    cd UI && bun install --frozen-lockfile
-    cd UI && bun tauri dev --release
-
-
-# ============================================================
-# Build
-# ============================================================
-
-# Build the entire project.
-build-all: build-protocol build-ui build-firmware
+# Writes hardware: build and flash an ESP32, then monitor it unless mode is "no-monitor".
+flash $port="" $mode="monitor":
+    & ./scripts/pinora-esp32.ps1 -Action Flash -Port $env:port -Mode $env:mode
 
 build-protocol:
-    cd protocol && cargo build
+    cargo +stable build --manifest-path protocol/Cargo.toml
 
-build-ui:
+# Compile Pinora Studio with the locked native dependencies.
+build-ui $profile="dev":
+    cargo +stable build --manifest-path UI_GPUI/Cargo.toml --locked --profile $env:profile
+
+# Incrementally build and run Pinora Studio. No firmware or device commands.
+run-ui $profile="dev":
+    cargo +stable run --manifest-path UI_GPUI/Cargo.toml --locked --profile $env:profile
+
+ui-release: (run-ui "release")
+
+# Check native formatting, compilation, and Clippy across all targets.
+check-ui:
+    cargo +stable fmt --manifest-path UI_GPUI/Cargo.toml --all -- --check
+    cargo +stable check --manifest-path UI_GPUI/Cargo.toml --locked
+    cargo +stable clippy --manifest-path UI_GPUI/Cargo.toml --locked --all-targets -- -D warnings
+
+check-all: check-protocol check-firmware check-ui
+
+check-protocol:
+    cargo +stable check --manifest-path protocol/Cargo.toml
+
+check-firmware:
+    cd Firmware_Templates && cargo +esp-1.93 check --locked
+
+# Native desktop suites use simulation and local Wi-Fi loopback only.
+test-ui $profile="dev":
+    cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --profile $env:profile
+
+test-all: test-protocol test-firmware-host test-ui
+
+test-protocol:
+    cargo +stable test --manifest-path protocol/Cargo.toml --all-features
+
+test-firmware-host:
+    cargo +stable test --manifest-path tests/firmware-host/Cargo.toml --locked
+
+# On-device bench test. Opens both USB and Bluetooth links and can actuate attached modules.
+hw-test $usb $bt:
+    cargo +stable run --manifest-path tests/hardware-probe/Cargo.toml --locked --release -- persist $env:usb
+    cargo +stable run --manifest-path tests/hardware-probe/Cargo.toml --locked --release -- scenario $env:usb $env:bt
+
+# Run the original Tauri desktop explicitly (requires Bun and WebView2).
+legacy-ui-run $profile="dev":
+    cd UI && bun install --frozen-lockfile
+    cd UI && if ($env:profile -eq 'release') { bun tauri dev --release } else { bun tauri dev }
+
+legacy-ui-build:
     cd UI && bun install --frozen-lockfile
     cd UI && bun tauri build --no-bundle
 
-build-firmware:
-    cd Firmware_Templates && cargo +esp-1.93 build
-
-
-# ============================================================
-# Check
-# ============================================================
-
-# Validate everything without producing release artifacts.
-check-all: check-protocol check-ui check-firmware
-
-check-protocol:
-    cd protocol && cargo check
-
-check-ui:
+legacy-ui-check:
     cd UI && bun install --frozen-lockfile
     cd UI && bun run build
-    cd UI && cargo check --manifest-path src-tauri/Cargo.toml
+    cd UI && cargo +stable check --manifest-path src-tauri/Cargo.toml --locked
 
-check-firmware:
-    cd Firmware_Templates && cargo +esp-1.93 check
-
-
-# ============================================================
-# Test (host only; no hardware)
-# ============================================================
-
-# Run every host-side test suite.
-test: test-protocol test-firmware-host test-ui
-
-# Golden wire-format, framing and authentication tests for the shared protocol.
-test-protocol:
-    cd protocol && cargo test --all-features
-
-# Hardware-free firmware code compiled for the host.
-test-firmware-host:
-    cd tests/firmware-host && cargo test --locked
-
-# Frontend characterization tests.
-test-ui:
+legacy-ui-test:
     cd UI && bun test
 
-# On-device checks (needs the board on USB and a paired Bluetooth COM port; not in `test`).
-hw-test usb bt:
-    cd tests/hardware-probe && cargo run --release -- persist {{usb}} && cargo run --release -- scenario {{usb}} {{bt}}
+# Requires UI/dist, generated by legacy-ui-check.
+legacy-ui-test-rust:
+    cd UI/src-tauri && cargo +stable test --locked
 
-# Tauri unit tests (needs UI/dist; not in `test`).
-test-tauri:
-    cd UI/src-tauri && cargo test --locked
-
-
-# ============================================================
-# Firmware
-# ============================================================
-
-# Build, flash, and monitor the ESP32.
-# DO NOT MODIFY: known-good firmware flash command.
-flash:
-    cd Firmware_Templates && cargo +esp-1.93 espflash flash --release --monitor
-
-
-# ============================================================
-# Clean
-# ============================================================
-
+# Explicitly remove the Cargo build cache for each first-party project.
 clean: clean-protocol clean-ui clean-firmware
 
 clean-protocol:
-    cd protocol && cargo clean
+    cargo +stable clean --manifest-path protocol/Cargo.toml
 
 clean-ui:
-    cd UI && cargo clean --manifest-path src-tauri/Cargo.toml
-    if (Test-Path "UI/dist") { Remove-Item -Recurse -Force "UI/dist" }
+    cargo +stable clean --manifest-path UI_GPUI/Cargo.toml
 
 clean-firmware:
     cd Firmware_Templates && cargo +esp-1.93 clean

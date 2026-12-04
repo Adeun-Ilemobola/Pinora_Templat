@@ -17,6 +17,8 @@ Native Rust desktop application for Pinora ESP32 hardware workspaces, built dire
 
 ## Build, Run, and Validate
 
+From the repository root, use `just ui` to open the native app, `just build-ui release` for a release build, and `just check-ui` or `just test-ui` for verification. Run `just build-all COM3` when you intend to program the ESP32 on that USB port and then launch Pinora Studio. Use `just build-all-only` for compilation without hardware. See the [root guide](../README.md#build-and-run-on-windows) for port selection and legacy recipes.
+
 All Cargo commands run from the repository root (`c:\Dev\Pinora\Pinora_Templat`) or from inside `UI_GPUI/`. To keep intermediate build artifacts out of the crate tree during diagnostics, pass an isolated `CARGO_TARGET_DIR`:
 
 ```powershell

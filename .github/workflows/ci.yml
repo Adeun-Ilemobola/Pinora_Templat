@@ -109,3 +109,35 @@ jobs:
       - name: Tauri backend clippy
         working-directory: UI/src-tauri
         run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+  native-desktop:
+    name: Native Pinora Studio (GPUI)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: UI_GPUI
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Check native formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Test ESP32 orchestration with mock tools and ports
+        working-directory: .
+        run: ./tests/workflow/esp32-workflow.Tests.ps1
+
+      - name: Check native compilation
+        run: cargo +stable check --locked
+
+      - name: Lint native application and tests
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Test native application and simulated transports
+        run: cargo +stable test --locked
+
+      - name: Build native application
+        run: cargo +stable build --locked

@@ -2,7 +2,7 @@
 
 Phase 0 established the baseline on feature/ui-gpui-migration at cdf3ca74c6ff6b14a6a86a4885f967b7bc5c8941. The remote confirmed this CANOPY checkpoint. See the [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) for subsequent receipts and original dirty-file fingerprints.
 
-Continue with Phase 1 in the [phase plan](polish/POLISH_PHASE_PLAN.md). The baseline [test report](polish/POLISH_TEST_REPORT.md) includes Windows environment limits. This checkout already has three firmware edits and two LiDAR edits. Stage only reviewed POLISH paths. Reference the pinned ESP toolchain, firmware flash runner, and original CLI contracts in the [workflow baseline](polish/BUILD_WORKFLOW.md).
+Continue with Phase 2 in the [phase plan](polish/POLISH_PHASE_PLAN.md). Use just ui for native development, just build-all-only for compilation, and just build-all COM3 for an explicitly intended ESP32 flash before native launch. The [test report](polish/POLISH_TEST_REPORT.md) records both Windows host and mock coverage. This checkout already has three firmware edits and two LiDAR edits. Stage only reviewed POLISH paths.
 
 CANOPY RC.1 is retained. Physical ESP32 and LiDAR checks remain pending in ISS-0046 and need a specifically authorized target.
 

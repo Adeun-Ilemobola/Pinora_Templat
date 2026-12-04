@@ -11,7 +11,7 @@
 >
 > Production use is not recommended. External integrations, architecture-dependent forks, and long-lived tooling should not depend on the current internals. Coordinate substantial contributions with the maintainer before starting work.
 
-Pinora connects an ESP32 hardware application to a React/Tauri desktop control workspace through newline-delimited JSON. Firmware owns peripherals and module behavior; the desktop discovers module registrations and displays device events. This repository is primarily the author's active development environment.
+Pinora connects ESP32 hardware to the native Rust and GPUI Pinora Studio over a shared newline-delimited protocol. Firmware owns peripherals and module behavior; the desktop discovers module registrations and displays device events. This repository is primarily the author's active development environment.
 
 ## Documentation entry point
 
@@ -47,6 +47,10 @@ This milestone label describes the current tree, rather than a historical change
 
 ## Architecture overview
 
+Native Pinora Studio retains one application state for all views and runs its USB Serial, Bluetooth Classic SPP, Wi-Fi TCP and simulated transports in the background. The native app and firmware share the Rust protocol crate. See the [native architecture guide](UI_GPUI/README.md#architecture--data-ownership).
+
+### Legacy desktop architecture
+
 ```mermaid
 flowchart LR
     Views["React views"] -->|"module actions"| Stores["Zustand module stores"]
@@ -76,7 +80,7 @@ flowchart LR
 | Rust protocol | Serde wire definitions shared with firmware | No ESP-IDF or UI-framework dependencies |
 | TypeScript protocol | Manually maintained Zod schemas and inferred types | Handwritten, covering every Rust family and tested against the Rust golden fixture (`UI/tests/protocol-fixtures.test.ts`); validates received messages and outgoing commands. Protocol version 2 (`SystemInfo.protocol_version`) |
 
-There is no root Cargo workspace. Firmware, protocol, and `UI/src-tauri` are separate Cargo packages; `UI` is the frontend package. Firmware and desktop Rust both have local path dependencies on protocol. A CI workflow (`.github/workflows/ci.yml`) runs the host-side suites; no first-party CLI implementation or complete scaffold generator exists in this tree.
+There is no root Cargo workspace. Firmware, protocol, `UI_GPUI` and `UI/src-tauri` are separate Cargo packages. `UI` is the original frontend package. Firmware and desktop Rust both have local path dependencies on protocol. A CI workflow (`.github/workflows/ci.yml`) runs the host-side suites; no first-party CLI implementation or complete scaffold generator exists in this tree.
 
 ## Architecture stability
 
@@ -95,6 +99,7 @@ All may change substantially before a stable release. See the [evidence-based re
 
 | Path | Ownership |
 |---|---|
+| [UI_GPUI](UI_GPUI) | Native Rust desktop, GPUI pages, state and transport services |
 | [UI/src](UI/src) | React entry point, pages, components, Zustand stores, handwritten protocol schemas |
 | [UI/src-tauri](UI/src-tauri) | Native serial bridge, Tauri metadata, permissions and packaging |
 | [Firmware_Templates/src](Firmware_Templates/src) | ESP32 firmware: `main.rs` (startup order), `board/` (wiring, pin map), `runtime/` (main loop), `core/` (module contract, hardware helpers, transports), `modules/{actuators,sensors,composite}`, `utilities/` |
@@ -104,11 +109,13 @@ All may change substantially before a stable release. See the [evidence-based re
 | [.espConfig/esp_config.json](.espConfig/esp_config.json) | Legacy template metadata with relative paths and stale commands; not a current setup guide |
 | [docs/architecture-audit.md](docs/architecture-audit.md) | Architecture debt, version inventory and validation notes |
 | [docs/audits](docs/audits/README.md) | Historical audit and modernization record (`PIN-TPL-NNN`) |
-| [audit/README.md](audit/README.md) | Operation MERIDIAN codebase audit, issue register (`ISS-0001`–`ISS-0041`), and verification evidence |
+| [audit/README.md](audit/README.md) | POLISH, CANOPY and MERIDIAN issue and verification records |
 
 `node_modules`, `dist`, `target`, and `.embuild` are generated dependencies/output, not architecture components. Firmware and Tauri Cargo lockfiles and the Bun lockfile are tracked; the standalone protocol lockfile is ignored.
 
 ## Data flow
+
+The following traces describe the legacy desktop. Native Pinora Studio sends typed commands and receives typed protocol events in-process through its [session architecture](UI_GPUI/README.md#architecture--data-ownership).
 
 **Command:** LED slider commit/toggle → per-module action → [IncomingCommand.ts](UI/src/lib/IncomingCommand.ts) serializes `{id, command}` → `invoke("send_data")` → Tauri writes the selected USB/SPP COM port or authenticated TCP frame → selected firmware transport deserializes `IncomingCommand` → existing main-loop receiver → exact UUID lookup in the top-level registry → module `handle_command` → hardware write → returned event.
 
@@ -117,6 +124,8 @@ All may change substantially before a stable release. See the [evidence-based re
 **Connection:** frontend disconnects first and installs listeners. USB Serial opens a COM port and toggles DTR/RTS; Bluetooth opens a paired SPP virtual COM port without USB reset signaling. Wi-Fi starts an authenticated TCP listener. Bluetooth and Wi-Fi firmware workers cache system information and registrations for replay on reconnect. After every connect the frontend also sends the protocol v1 system command `{"id":"SSI","command":{"System":{"Rediscover":{}}}}`, and the firmware re-sends a fresh system snapshot, every registration and each module's current state, on every transport including USB. A USB read error is reported as `serialConnection: "Disconnected"`. Frontend disconnect clears the module registry and system info. A new connection clears them and the logs before the port opens; disconnect retains logs.
 
 ## Frontend architecture
+
+This section describes the original React/Tauri desktop in `UI/`.
 
 [UI/src/App.tsx](UI/src/App.tsx) uses React Router hash routes for `/`, `/lidar`, and `/logs`, with [AppLayout](UI/src/components/AppLayout.tsx) providing a persistent sidebar and theme controls. Vite serves port 1420; `@` resolves to `UI/src`. React 19, TypeScript, Zustand 5, Zod 4, Tailwind 4, and reusable Base UI/shadcn-style components are declared in [package.json](UI/package.json).
 
@@ -208,54 +217,47 @@ On Windows, `serialport` can classify outgoing Bluetooth COM ports as `Unknown`.
 - **Supported firmware compiler: ESP Rust 1.93.0.0 (`esp-1.93`), LLVM 20.1.1.** [rust-toolchain.toml](Firmware_Templates/rust-toolchain.toml) selects it.
 - **ESP-IDF 5.5.3**, target `xtensa-esp32-espidf`, MCU `esp32`. Cargo builds `std` and `panic_abort` through `build-std`; `ldproxy` is the linker wrapper.
 - ESP Rust 1.97.0.0 / LLVM 21.1.3 failed a prior controlled trial in Xtensa aggregate ConstantPool lowering, matching [esp-rs/rust #277](https://github.com/esp-rs/rust/issues/277). A fresh frozen 2026-10-08 trial found ESP Rust 1.98.1.0 build-compatible in debug and release with the same current firmware inputs; it is not the project default and has not been hardware-tested. ESP 1.93 remains selected until a separately authorized adoption decision.
-- Desktop: host Rust/Cargo, platform Tauri build prerequisites, Bun, and the versions declared in the frontend manifest (React 19.2.7, TypeScript ~6.0.3, Vite ^8.0.16, Tauri 2). No repository Bun/Node engine pin was found; these are not claimed as minimum versions.
+- Native desktop: stable x64 MSVC Rust, C++ build tools and GPUI Kit 0.11.0 with its tracked lockfile. Legacy Tauri development also uses Bun and WebView2.
 - Protocol uses edition 2024; firmware declares `rust-version = "1.88"`.
 
-The firmware manifest's ESP Git patches do not pin `rev`; the tracked lockfile fixes the current commits. Preserve it and use locked/frozen builds. Frozen also requires the relevant registry, Git, SDK, and build-std caches to be available.
+The firmware manifest pins the ESP Git patch revisions, and its tracked lockfile fixes the resolved dependency graph. Preserve it and use locked/frozen builds. Frozen also requires the relevant registry, Git, SDK, and build-std caches to be available.
 
 Historical compiler controls and trial artifacts are preserved outside the repository; they are not fresh-clone prerequisites. The tracked firmware lockfile is authoritative for the working tree.
 
-## Building
+## Build and run on Windows
 
-Run commands from the indicated directories. These are configured entry points, not a claim that every current development target passes validation.
+Run these recipes from the repository root with PowerShell 7 and [just](https://just.systems/man/en/). Native Pinora Studio uses stable x64 MSVC Rust, the Visual Studio C++ build tools and Direct3D 11.1+. Release builds also use the Windows SDK's `fxc.exe`. Firmware uses the pinned ESP Rust/ESP-IDF setup above, `ldproxy`, and `espflash` 4.6 or later for flashing.
 
-Frontend assets, from `UI`:
+| Command | Result |
+|---|---|
+| `just` or `just help` | List recipes. |
+| `just doctor` or `just doctor ports` | Check prerequisites. The optional `ports` argument lists present USB COM ports. |
+| `just run-ui` or `just ui` | Build incrementally and launch native Pinora Studio. |
+| `just build-ui` or `just build-ui release` | Build native Pinora Studio with its tracked lockfile. |
+| `just build-firmware` | Build the release ESP32 ELF. |
+| `just build-all-only` or `just build-all-only release` | Compile the protocol, firmware and native UI. Use this where older automation called `build-all` for compilation only. |
+| `just check-ui` | Check formatting, locked compilation and strict Clippy. |
+| `just test-ui` or `just test-ui release` | Run native tests with simulated devices and TCP loopback. |
+| `just check-all` / `just test-all` | Run compilation and lint checks, or the protocol, firmware-host and native UI test suites. |
+| `just legacy-ui-run`, `just legacy-ui-build`, `just legacy-ui-check`, `just legacy-ui-test` | Use the original Tauri UI with Bun. `just test-tauri` runs its Rust tests after a frontend build. |
 
-```powershell
-bun install --frozen-lockfile
-bun run build
-```
+The firmware target cache defaults to `C:/t`. To override it for a firmware build, set `CARGO_TARGET_DIR` for that invocation and use a short path. The standalone protocol lockfile is ignored and Cargo resolves it locally on the first standalone build. The firmware and native UI use their tracked lockfiles.
 
-Desktop packaging, from `UI` (runs the configured frontend build first):
+### Flash the ESP32 and open Pinora Studio
 
-```powershell
-bun run tauri build
-```
-
-Host protocol build check, from `protocol`:
-
-```powershell
-cargo +stable check
-```
-
-The standalone protocol lockfile is ignored, so a fresh checkout resolves it locally on the first check. Do not regenerate the firmware lockfile to address that. Tests: protocol (`cd protocol; cargo +stable test --all-features`), hardware-free firmware code (`tests/firmware-host`), desktop frontend (`cd UI; bun test`) and backend (`just test-tauri`); `just test` runs the first three and CI runs them on push with clippy warnings denied. `just hw-test <usb> <bt>` runs on-device checks.
-
-Firmware, from `Firmware_Templates`, with the existing ESP 1.93 environment loaded:
+Confirm the intended board's USB COM port, then run the following. Replace `COM3` with that port.
 
 ```powershell
-cargo +esp-1.93 build --frozen
-cargo +esp-1.93 build --frozen --release
+just build-all COM3
+# Optional desktop release profile
+just build-all COM3 release
 ```
 
-The current Windows target directory is `C:/t`. For isolated experiments, select a short unused path with `--target-dir`; long Windows build-script output paths have failed. Do not reuse or clean the preserved control/trial directories.
+`just flash-and-run` is an alias. The workflow checks the tools and selected port, builds the ESP32 ELF and its ESP-IDF bootloader and partition table, flashes and releases the port, then builds and opens the native app. Connect from the desktop when ready. With no port argument, the workflow requires a single positively identified ESP32 USB port. Generic bridges such as CP210x and CH34x require an explicit COM argument. Bluetooth virtual COM ports are excluded.
 
-The [justfile](justfile) offers matching `build-*` and `check-*` recipes. Its `flash` recipe writes hardware; inspect the selected image and port before using it.
+`just flash COM3` builds, flashes and opens the serial monitor. `just flash COM3 no-monitor` releases the port after flashing. Close the monitor before connecting from the desktop. `just hw-test <usb> <bt>` opens real USB and Bluetooth links and can actuate attached modules. See the [supervised hardware checklist](UI_GPUI/README.md#hardware-verification-checklist-manual-bench-pass).
 
-## Running / development
-
-From `UI`, `bun run tauri dev` launches the native desktop plus Vite. `bun run dev` alone starts frontend development without native transport services. See the [Bluetooth guide](Firmware_Templates/BLUETOOTH_TRANSPORT.md) for pairing and outgoing virtual COM identification. A fresh checkout builds without creating `protocol/src/wifi_config.rs` (it falls back to [wifi_config.example.rs](protocol/src/wifi_config.example.rs)); to use Wi-Fi, copy that file to ignored `protocol/src/wifi_config.rs`, set local values, select `TransportType::Wifi` in firmware source, and rebuild both sides. Serial connection toggles control lines and may reset the board. After connecting on any transport, the desktop sends `{"id":"SSI","command":{"System":{"Rediscover":{}}}}` so the firmware replays its snapshot, registrations, and module state.
-
-**Hardware-required operation:** from `Firmware_Templates`, `cargo +esp-1.93 run --frozen --release` uses the configured `espflash flash --monitor` runner and writes firmware to hardware. Review current wiring and network settings before running it. Stop any other serial monitor before connecting the desktop. Compiler builds do not flash hardware.
+For Wi-Fi development, a fresh checkout uses [example placeholders](protocol/src/wifi_config.example.rs). Use ignored local Wi-Fi values and the firmware's `TransportType::Wifi` selection when targeting an actual network. USB serial connection may reset the board through its control lines.
 
 ## Configuration
 
@@ -276,7 +278,7 @@ No runtime consumer of `pinora.toml` or `.espConfig/esp_config.json` was found i
 
 ## Current limitations
 
-The [architecture review](docs/architecture-audit.md#architecture-quality-review) records the earlier review; the current state of every finding is in the [audit register](docs/audits/findings/README.md). Characterization tests (behavior-recording, not correctness tests) exist for the wire format (`cd protocol; cargo +stable test`) and the desktop log helpers (`cd UI; bun test`); the hardware-free firmware code has host tests (`just test` runs all three suites), and `.github/workflows/ci.yml` runs them on push. The maintainer's Bluetooth report does not certify all commands, modules, or reconnection paths.
+The [audit index](audit/README.md) records verification and unresolved findings. CI runs native, protocol, firmware-host and legacy checks without devices. Physical verification for the native app is tracked in [ISS-0046](audit/issues/low/ISS-0046.md).
 
 ## Roadmap / near-term direction
 

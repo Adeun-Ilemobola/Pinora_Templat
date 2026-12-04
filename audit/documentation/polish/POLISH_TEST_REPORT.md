@@ -18,6 +18,20 @@ Host is Windows MSVC x86_64, cargo/rustc 1.99.1, just 1.58.0 and espflash/cargo-
 | Native debug suite, same command in the Windows host | 58 pass (44 unit, 14 integration), including Wi-Fi loopback, simulated modules/LiDAR and headless route/appearance rendering. |
 | Native cargo check, strict Clippy and build (locked and offline) | All three passed. Clippy ran with --all-targets and -D warnings. |
 | Fresh debug executable, PINORA_SMOKE_EXIT_MS=1500 | Exit 0. Window rendering independently observed with the hash-matched RC.1 binary. |
-| Native release build, locked/offline | Sandbox run blocked by the Windows shader compiler's relative HLSL include. Host run started before any product edits. |
+| Native release build and release tests, locked/offline | Sandbox build was blocked by the Windows shader compiler's relative HLSL include. Host rerun built successfully and passed all 58 tests. |
+| Release LiDAR full sweep (32,761 cells, 328 chunks) | 25.44 ms ingest, 0.14 ms grid rebuild, 6,079 runs, 191 KiB grid. Working tree plus existing maintainer LiDAR changes. |
 
 Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No device session or flash command was invoked.
+
+## Phase 1
+
+| Check | Result |
+|---|---|
+| just, just doctor | Recipe listing and non-discovery prerequisite checks passed on Windows. |
+| just --dry-run for build-all, build-all-only, flash, check-all, test-all, legacy-ui-run and hw-test | Correct recipe and argument routing. No ports opened. |
+| tests/workflow/esp32-workflow.Tests.ps1 | 17/17 mocked scenarios passed, including spaced artifact paths, ambiguous or absent ports, port reuse, monitor selection and failure short-circuiting. |
+| just build-firmware | Locked release cross-build succeeded using C:/t. |
+| Firmware build JSON and ESPFlash partition-table parser | Collected the release ELF, ESP-IDF bootloader (26,160 bytes) and partition table (3,072 bytes). ESPFlash 4.6.0 parsed NVS, PHY and factory partitions without opening a port. |
+| just check-ui, just build-ui, just run-ui | Format, check, strict Clippy, debug build and timed launch succeeded using the isolated native target directory. |
+| just build-all-only | Protocol, firmware and native builds passed in order on the Windows host. |
+| just build-ui release | Passed with the isolated release target. |
