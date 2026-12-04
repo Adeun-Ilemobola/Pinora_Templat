@@ -243,6 +243,16 @@ fn keyboard_shortcuts_and_responsive_viewports_work_across_all_routes_and_themes
                             let map = window.find("lidar-heatmap-canvas").bounds().size;
                             assert!(map.width > px(0.0));
                             assert!(f32::from(map.width - map.height).abs() <= 1.0);
+
+                            // Also verify 3D Point Map renders cleanly across every viewport size & theme
+                            window.click("lidar-mode-point-map", cx);
+                            window.render_frame(cx);
+                            let pm = window.find("lidar-point-map-canvas").bounds().size;
+                            assert!(pm.width > px(0.0));
+                            assert!(f32::from(pm.width - pm.height).abs() <= 1.0);
+
+                            window.click("lidar-mode-heatmap", cx);
+                            window.render_frame(cx);
                         }
                     }
                 }

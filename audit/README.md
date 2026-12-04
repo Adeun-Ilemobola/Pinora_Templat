@@ -5,12 +5,13 @@
 - Operation ID POLISH-2026-12-03
 - Branch feature/ui-gpui-migration
 - Source version 0.8.0-alpha
-- Status Phases 0–5 completed. Eleven POLISH findings verified in their documented scopes. The repository issue register contains 57 historical and active issue records.
+- Status Phases 0–7 completed (Phases 0–5 core hardening + Phases 6–7 Native 3D LiDAR Point Map & Clear Scan extension). Eleven POLISH findings verified in their documented scopes plus `REQ-P010`–`REQ-P015` verified across `71/71` native tests and live Windows Direct3D 11.1 captures (`test/runs/polish-3d-2026-12-04/`). The repository issue register contains 57 historical and active issue records.
 - Local Windows candidate [0.8.0-alpha-gpui-rc.3](../release/0.8.0-alpha-gpui-rc.3/RELEASE_NOTES.md). Physical bench verification remains open under ISS-0046.
 - Protected paths UI, Firmware_Templates and protocol. Preserve the maintainer's existing LiDAR changes and local CANOPY release.
 
 - [BUILD_WORKFLOW.md](documentation/polish/BUILD_WORKFLOW.md)
 - [GIT_CHECKPOINTS.md](documentation/polish/GIT_CHECKPOINTS.md)
+- [LIDAR_3D_POINT_MAP_DESIGN.md](documentation/polish/LIDAR_3D_POINT_MAP_DESIGN.md)
 - [POLISH_ARCHITECTURE.md](documentation/polish/POLISH_ARCHITECTURE.md)
 - [POLISH_AUDIT_REPORT.md](documentation/polish/POLISH_AUDIT_REPORT.md)
 - [POLISH_CLEANUP_LOG.md](documentation/polish/POLISH_CLEANUP_LOG.md)

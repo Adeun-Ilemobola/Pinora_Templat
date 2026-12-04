@@ -1,6 +1,6 @@
 # Handoff — Operation POLISH (POLISH-2026-12-03)
 
-Phases 0–5 are complete on `feature/ui-gpui-migration`. The [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) records the verified checkpoints and fingerprints of the maintainer's seven starting changes. The local [RC.3 candidate](../../release/0.8.0-alpha-gpui-rc.3/RELEASE_NOTES.md) was built from archived commit `dd3b97e0220c2059eff41b3f61bf0895f84f74c4` with its committed LiDAR implementation and example Wi-Fi configuration. RC.2, CANOPY RC.1 and earlier audit records are retained.
+Phases 0–7 are complete on `feature/ui-gpui-migration` (Phases 0–5 core hardening & RC.3 plus Phases 6–7 Native 3D LiDAR Point Map & Clear Scan extension). The [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) records the verified checkpoints and fingerprints of the maintainer's starting changes, and [LIDAR_3D_POINT_MAP_DESIGN.md](polish/LIDAR_3D_POINT_MAP_DESIGN.md) documents the shared `RangeGrid -> {Heatmap, 3D Point Map}` architecture, spherical coordinate assumptions, ROI handoff, and Clear Scan stale-chunk policy. The local [RC.3 candidate](../../release/0.8.0-alpha-gpui-rc.3/RELEASE_NOTES.md) was built from archived commit `dd3b97e0220c2059eff41b3f61bf0895f84f74c4`; RC.2, CANOPY RC.1 and earlier audit records are retained.
 
 | Task | Command |
 |---|---|
@@ -13,7 +13,7 @@ Phases 0–5 are complete on `feature/ui-gpui-migration`. The [POLISH Git ledger
 | Verify | `just check-ui`, `just test-all`, and `just test-ui release` |
 | Run the legacy app | `just legacy-ui-run` |
 
-The [test report](polish/POLISH_TEST_REPORT.md) records 64 native tests per profile, 34 protocol tests, 151 firmware-host tests, 17 mocked workflow cases, Windows visual and release startup evidence, and the scope of loopback and simulation. To continue ISS-0046, identify the intended ESP32 and follow the [supervised bench checklist](../../UI_GPUI/README.md#hardware-verification-checklist-manual-bench-pass) for USB provisioning, outgoing paired Bluetooth Classic SPP, authenticated ESP32 LAN Wi-Fi and a physical LiDAR sweep. Configure the desktop and device Wi-Fi settings consistently before that pass. The historical local Tauri cache concern is also in ISS-0046. The legacy lockfile work in ISS-0036 remains partial.
+The [test report](polish/POLISH_TEST_REPORT.md) records `71/71` native tests per profile (debug and release), `0` Clippy warnings, `0` production hygiene hits, `16/16` mocked workflow cases, the 32,761-point 3D release benchmark (`0.20 ms/frame`), and live Windows Direct3D 11.1 visual captures under `test/runs/polish-3d-2026-12-04/` (Heatmap, 3D Point Map, orbited 3D perspective, and post-Clear-Scan state). To continue ISS-0046, identify the intended ESP32 and follow the [supervised bench checklist](../../UI_GPUI/README.md#hardware-verification-checklist-manual-bench-pass) for USB provisioning, outgoing paired Bluetooth Classic SPP, authenticated ESP32 LAN Wi-Fi and a physical LiDAR sweep across both Heatmap and 3D Point Map modes. Configure the desktop and device Wi-Fi settings consistently before that pass. The historical local Tauri cache concern is also in ISS-0046. The legacy lockfile work in ISS-0036 remains partial.
 
 ---
 

@@ -71,7 +71,7 @@ state::AppState + state::commands::AppCommand (reactive app state + FIFO command
     ▼
 app::AppShell (composition root exposing service(), modules(), state(), navigation & themes)
  ├── pages::dashboard::DashboardPage  (Transport, ESP32 Stats, Security, ModuleHandler cards)
- ├── pages::lidar::LidarPage          (181×181 GPU canvas heatmap, ROI, Home (0°,0°), child servos)
+ ├── pages::lidar::LidarPage          (Shared RangeGrid -> 2D Heatmap + 3D Point Map, ROI handoff, Clear Scan, Home (0°,0°))
  ├── pages::logs::LogsPage            (v_virtual_list Protocol Traffic + Device Console + JSON Export)
  └── pages::settings::SettingsPage    (System/Light/Dark + 5 Palettes, Defaults, Paired Devices)
 ```
@@ -89,7 +89,7 @@ app::AppShell (composition root exposing service(), modules(), state(), navigati
 | `src/modules/` | `Module` trait (`mod.rs`), `ModuleHandler` (`handler.rs`), and one self-contained file per hardware family (`led.rs`, `servo.rs`, `button.rs`, `imu.rs`, `rangefinder.rs`, `remote_receiver.rs`, `rfid.rs`, `stepper.rs`, `lidar.rs`) |
 | `src/state/` | `Entity<AppState>`, strongly typed `AppCommand` (`commands.rs`), `LogHistory` / `ConsoleHistory` (`logs.rs`), `auth.rs` |
 | `src/components/` | Shared reusable UI cards & controls: `TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom GPUI `PivotSlider`, `StepperDial` |
-| `src/lidar/` | Pure 181×181 angular geometry (`pivot = 90 - grid`), 40-band cyan→violet HSL color scale, horizontal `RangeRun` compression, fixed-buffer `RangeGrid` (`191 KiB`), and native GPU `canvas` `LidarViewport` |
+| `src/lidar/` | Shared 181×181 `RangeGrid` (`191 KiB`), 2D GPU `canvas` Heatmap (`viewport.rs`), 3D spherical-to-Cartesian `PointCloud` + perspective `OrbitCamera` + O(N) depth-bucketed projection (`point_cloud.rs`), native 3D GPU `canvas` `PointMapViewport` (`point_map_viewport.rs`), and `LidarVisualizationMode` |
 | `src/pages/` | `DashboardPage`, `LidarPage`, `LogsPage`, `SettingsPage` |
 | `tests/` | `protocol_compat.rs` (120 golden wire vectors), `session_lifecycle.rs`, `ui_smoke.rs`, `dashboard_and_logs_ui.rs`, `lidar_viz_and_bench.rs`, `integration_hardening.rs` |
 
@@ -224,4 +224,4 @@ See the [POLISH test report](../audit/documentation/polish/POLISH_TEST_REPORT.md
 - [ ] **USB Serial and key provisioning**. Confirm the intended bridge appears as Windows USB serial, connect at `115200` baud, and verify `ESP32 statistics` and protocol v2. Use a bench device for pairing and key clearing so that live pairing state is preserved.
 - [ ] **Bluetooth Classic SPP**: Pair `Pinora Dev ESP32` in Windows Bluetooth settings; verify the outgoing SPP port (e.g., `COM7`) appears under **Bluetooth SPP**, connect without reset pulse, confirm mutual HMAC `Authenticated` state, and verify radio-link key provisioning remains blocked.
 - [ ] **Wi-Fi TCP Listener**: Start the Wi-Fi listener on port `7878` (`0.0.0.0` or LAN IP), connect ESP32 using `PINORA-AUTH 1 <DEV_TOKEN>`, verify `Listening → Connected` transition, HMAC session establishment, and clean **Stop listener**.
-- [ ] **Physical LiDAR Sweep**: Open **LiDAR**, verify `servo_x`, `servo_y`, and `rangefinder` child modules resolve via `parent_id`, set a bounded ROI and step, run **Start scan**, observe real-time heatmap accumulation, and verify **Stop scan** + mid-scan disconnect recovery.
+- [ ] **Physical LiDAR Sweep**: Open **LiDAR**, verify `servo_x`, `servo_y`, and `rangefinder` child modules resolve via `parent_id`, set a bounded ROI and step, run **Start scan**, observe real-time accumulation in both **Heatmap** and **3D Point Map** (orbit/pan/zoom/fit/ROI highlight), test **Select ROI** auto-handoff, **Clear scan**, **Home sensors (0°, 0°)**, and **Stop scan** + mid-scan disconnect recovery.

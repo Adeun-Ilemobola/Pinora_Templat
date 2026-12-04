@@ -86,3 +86,21 @@ The exact staged executable initialized Direct3D 11.1 with the timed simulated l
 The release benchmark replay from the RC.3 source measured 21.28 ms ingest and 0.11 ms grid rebuild for 32,761 cells in 328 chunks, with 6,079 runs and 191 KiB retained grid memory. This is one run of the same synthetic fixture. The local output is `test/build/polish-final-lidar-benchmark-dd3b97e.log`.
 
 Hosted [GitHub Actions run 26](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47271740972) finished successfully on the RC.3 delivery commit. Native GPUI format, mock orchestration, check, strict Clippy, test and build passed. The legacy Windows and protocol/firmware-host jobs passed, including protocol feature variants and both firmware-host profiles.
+
+## Phase 6 & 7 — Native 3D LiDAR Point Map & Clear Scan Extension (`2026-12-04`)
+
+Verified on Windows MSVC x86_64 (`cargo/rustc 1.99.1`, `gpui-kit 0.11.0`, locked with zero dependency additions, isolated target `test/build/polish-3d` subsequently cleaned). Zero edits to `protocol/`, `Firmware_Templates/`, or `UI/`.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --manifest-path UI_GPUI/Cargo.toml -- --check` | Pass (0 diffs) |
+| `cargo clippy --manifest-path UI_GPUI/Cargo.toml --all-targets --locked -- -D warnings` | Pass (0 warnings) |
+| Production hygiene scan (`UI_GPUI/src/`, excluding `#[cfg(test)]`) | `0` `.unwrap()`, `0` `.expect()`, `0` `#[allow(`, `0` `unsafe`, `0` `TODO`/`FIXME` |
+| `cargo test --manifest-path UI_GPUI/Cargo.toml --locked` (debug) | **71/71 passed** (55 unit + 16 integration, including spherical math, camera/projection, Clear Scan stale-chunk unit tests, end-to-end headless 3D Point Map + ROI handoff + Clear Scan lifecycle, and responsive/5-palette/3-appearance 3D canvas sweep) |
+| `cargo test --manifest-path UI_GPUI/Cargo.toml --release --locked` (release) | **71/71 passed** (55 unit + 16 integration) |
+| `cargo build --manifest-path UI_GPUI/Cargo.toml --release --locked` | Pass (`pinora-studio.exe`) |
+| `pwsh -NoProfile -File tests/workflow/esp32-workflow.Tests.ps1` | Pass (`16/16` workflow scenarios, exit 0) |
+| Release 32,761-cell (328-chunk) LiDAR 2D + 3D benchmark | `ingest = 5.48 ms`, `grid_rebuild = 0.11 ms` (`191 KiB`), `cloud_rebuild = 0.58 ms` (`639 KiB`), `project_3d_avg = 0.20 ms/frame` (`24,385` visible pts), `clear_both = 0.05 ms`, `compressed_runs = 6,079` (`5.4×` quad reduction) |
+| Live Windows Direct3D 11.1 visual capture (`pinora-studio.exe --simulate`, `PINORA_SMOKE_EXIT_MS=11000`) | Exit `0`; visually inspected `2264×1499` captures in `test/runs/polish-3d-2026-12-04/` (`01-lidar-heatmap-populated.png`, `02-lidar-3d-point-map.png`, `03-lidar-3d-orbited.png`, `04-lidar-3d-after-clear.png`) + `SMOKE_SUMMARY.md` |
+
+Physical ESP32 hardware scan sweeps and radio/USB bench checks remain pending under `ISS-0046`.

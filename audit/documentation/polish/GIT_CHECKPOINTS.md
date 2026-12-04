@@ -29,6 +29,9 @@ Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and u
 | 5 RC.2 delivery | cecd452635870b52d15b68f1209e31e89abbd7c3 | GitHub push succeeded and git ls-remote matched. Includes the firmware-host test-only lint fix. |
 | 5 RC.3 source | dd3b97e0220c2059eff41b3f61bf0895f84f74c4 | Pushed in the verified RC.3 delivery. The compact navigation repair and regression are in this archived build source. |
 | 5 RC.3 delivery | 89eb5934ede3b4ef116b0f68d74591571dd2298c | GitHub push succeeded and git ls-remote returned the exact SHA on the migration ref. |
+| Arch / Homing baseline | 0eede923f304b2a4d2aa749a794765989a97dd3f | Pushed to `origin/feature/ui-gpui-migration`: LiDAR Home sensors (`0°, 0°`) + modular `Service` / `ModuleHandler` / `AppCommand` refactor. |
+| 6 (3D Point Map & Clear Scan) | 8e7ffaaac0e12a69ba1423adc8df05df77fc2da8 | Native 3D `PointCloud` + `PointMapViewport`, shared `RangeGrid`, `LidarVisualizationMode`, ROI auto-handoff, `AppCommand::ClearLidarScan`, and `LIDAR_3D_POINT_MAP_DESIGN.md`. Zero edits to `protocol/`, `Firmware_Templates/`, `UI/`, or `Cargo.lock`. |
+| 7 (Verification, visuals & docs) | Delivered in follow-up Phase 7 commit | `71/71` debug & release tests, `0` Clippy warnings, `0` prod hygiene hits, `16/16` workflow tests, 32,761-point 3D release benchmark (`0.20 ms/frame`), live Windows Direct3D 11.1 visual captures (`test/runs/polish-3d-2026-12-04/`), `13.81 GiB` build cleanup, and reconciled POLISH documentation. |
 
 [GitHub Actions run 25](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47270137272) passed all three jobs on the RC.2 delivery checkpoint. It verified native GPUI, legacy Tauri, and the protocol/firmware-host suite and strict Clippy after the test-only correction.
 
