@@ -108,10 +108,7 @@ impl TransportCard {
         });
 
         // Kick off initial off-UI-thread serial & Bluetooth discovery once on startup.
-        state.update(cx, |s, cx| {
-            s.refresh_serial_ports(cx);
-            s.refresh_bluetooth_ports(false, cx);
-        });
+        state.update(cx, |s, cx| s.refresh_ports(false, cx));
 
         Self {
             state,
@@ -333,8 +330,8 @@ impl gpui_kit::Render for TransportCard {
         let action_disabled = !busy
             && !connected_or_listening
             && match selected_mode {
-                TransportKind::Serial => !serial_selected,
-                TransportKind::Bluetooth => !bt_selected,
+                TransportKind::Serial => ports_loading || !serial_selected,
+                TransportKind::Bluetooth => ports_loading || !bt_selected,
                 TransportKind::Wifi => !wifi_port_valid,
                 TransportKind::Simulated => false,
             };
@@ -587,10 +584,7 @@ impl gpui_kit::Render for TransportCard {
                             .label(if ports_loading { "Scanning…" } else { "Refresh ports" })
                             .disabled(ports_loading || busy || connected_or_listening)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.update(cx, |s, cx| {
-                                    s.refresh_serial_ports(cx);
-                                    s.refresh_bluetooth_ports(true, cx);
-                                });
+                                this.state.update(cx, |s, cx| s.refresh_ports(true, cx));
                             }))
                     })),
             )

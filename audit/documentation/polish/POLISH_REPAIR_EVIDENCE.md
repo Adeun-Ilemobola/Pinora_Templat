@@ -14,3 +14,11 @@ ISS-0047 is verified for the host and mocked orchestration paths. The root justf
 | ISS-0049 | Generation and peer checks before transport I/O. Deterministic stale worker test and a mutually authenticated TCP loopback replacement test. |
 | ISS-0050 | Settings updates refresh the retained Dashboard inputs while preserving edited drafts. Headless native controls verify the visible baud value and live port validation. |
 | ISS-0051 | Point-in-time export snapshot with encoding and writing off the foreground. Unique-file regression checks exact content retention and destination errors. |
+
+## Phase 4
+
+| Issue | Repair and evidence |
+|---|---|
+| ISS-0052 | Log retention advances a receipt boundary. A regression verifies that successive bounds evict only expired IDs and clear resets all expansion state. |
+| ISS-0053 | Windows main returns failure until window creation succeeds. Timed simulation succeeds and malformed smoke configuration exits 1. The failure branch was reviewed against the resolved Windows GPUI run loop. |
+| ISS-0054 | One refresh publishes both inventories and any errors. A failed SPP scan clears its stale list and leaves successful USB results intact in the headless test. |

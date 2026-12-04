@@ -263,58 +263,43 @@ impl AppState {
 
     // ---- Port discovery (off the UI thread) ----
 
-    pub fn refresh_serial_ports(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_ports(&mut self, force_bluetooth: bool, cx: &mut Context<Self>) {
+        if self.ports_loading {
+            return;
+        }
         self.ports_loading = true;
         self.ports_error = None;
         cx.notify();
 
         cx.spawn(async move |weak, cx| {
-            let result = cx
+            let (serial, bluetooth) = cx
                 .background_executor()
-                .spawn(async { list_serial_ports() })
+                .spawn(async move { (list_serial_ports(), list_bluetooth_ports(force_bluetooth)) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                this.ports_loading = false;
-                match result {
-                    Ok(ports) => {
-                        this.serial_ports = ports;
-                        this.ports_error = None;
-                    }
-                    Err(err) => {
-                        this.ports_error = Some(err);
-                    }
-                }
+                this.finish_port_refresh(serial, bluetooth);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub fn refresh_bluetooth_ports(&mut self, force: bool, cx: &mut Context<Self>) {
-        self.ports_loading = true;
-        self.ports_error = None;
-        cx.notify();
-
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { list_bluetooth_ports(force) })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.ports_loading = false;
-                match result {
-                    Ok(ports) => {
-                        this.bluetooth_ports = ports;
-                        this.ports_error = None;
-                    }
-                    Err(err) => {
-                        this.ports_error = Some(err);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+    fn finish_port_refresh(
+        &mut self,
+        serial: Result<Vec<PortInfo>, String>,
+        bluetooth: Result<Vec<PortInfo>, String>,
+    ) {
+        let mut errors = Vec::new();
+        let mut report = |result: Result<Vec<PortInfo>, String>| {
+            result.unwrap_or_else(|error| {
+                errors.push(error);
+                Vec::new()
+            })
+        };
+        self.serial_ports = report(serial);
+        self.bluetooth_ports = report(bluetooth);
+        self.ports_error = (!errors.is_empty()).then(|| errors.join(" · "));
+        self.ports_loading = false;
     }
 
     // ---- Transport connection lifecycle ----
@@ -778,5 +763,42 @@ impl AppState {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    #[gpui_kit::test]
+    fn a_scan_keeps_the_successful_inventory_and_reports_the_failed_one(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let state =
+                cx.new(|cx| AppState::new(SettingsStore::in_memory(), DeviceKeys::default(), cx));
+            state.update(cx, |state, _| {
+                let usb = PortInfo {
+                    name: "COM3".into(),
+                    detail: "USB".into(),
+                    is_bluetooth: false,
+                };
+                let bluetooth = PortInfo {
+                    name: "COM7".into(),
+                    detail: "SPP".into(),
+                    is_bluetooth: true,
+                };
+                state.finish_port_refresh(Ok(vec![usb.clone()]), Ok(vec![bluetooth]));
+
+                state.ports_loading = true;
+                state.finish_port_refresh(
+                    Ok(vec![usb.clone()]),
+                    Err("Bluetooth inventory failed".into()),
+                );
+                assert_eq!(state.serial_ports(), &[usb]);
+                assert!(state.bluetooth_ports().is_empty());
+                assert!(!state.ports_loading());
+                assert_eq!(state.ports_error(), Some("Bluetooth inventory failed"));
+            });
+        });
     }
 }

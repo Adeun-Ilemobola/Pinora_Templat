@@ -112,7 +112,20 @@ impl LogsPage {
                 cx.notify();
             }
         });
-        let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let mut oldest_receipt = None;
+        let sub_state = cx.observe(&state, move |this, state, cx| {
+            let oldest = state
+                .read(cx)
+                .logs()
+                .records()
+                .front()
+                .map(|r| r.receipt_id);
+            if oldest != oldest_receipt {
+                retain_expanded_rows(&mut this.expanded_ids, oldest);
+                oldest_receipt = oldest;
+            }
+            cx.notify();
+        });
 
         Self {
             state,
@@ -168,6 +181,26 @@ impl LogsPage {
         .detach();
         cx.notify();
     }
+}
+
+fn retain_expanded_rows(expanded: &mut HashSet<u64>, oldest: Option<u64>) {
+    if let Some(oldest) = oldest {
+        expanded.retain(|id| *id >= oldest);
+    } else {
+        expanded.clear();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn expired_log_rows_are_removed_without_collapsing_retained_rows() {
+    let mut expanded = HashSet::from([20, 23, 28]);
+    retain_expanded_rows(&mut expanded, Some(23));
+    assert_eq!(expanded, HashSet::from([23, 28]));
+    retain_expanded_rows(&mut expanded, Some(25));
+    assert_eq!(expanded, HashSet::from([28]));
+    retain_expanded_rows(&mut expanded, None);
+    assert!(expanded.is_empty());
 }
 
 fn priority_tag(priority: LogPriority) -> AnyElement {

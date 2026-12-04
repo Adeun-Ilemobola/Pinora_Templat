@@ -5,7 +5,7 @@
 - Operation ID POLISH-2026-12-03
 - Branch feature/ui-gpui-migration
 - Source version 0.8.0-alpha
-- Status Phases 0–3 baseline, developer workflow, native layout, and transport and export repairs. Five verified POLISH findings and two open. The repository issue register contains 53 historical and active issue records.
+- Status Phases 0–4 completed. Eight POLISH findings verified in their documented scopes. The repository issue register contains 54 historical and active issue records.
 - Protected paths UI, Firmware_Templates and protocol. Preserve the maintainer's existing LiDAR changes and local CANOPY release.
 
 - [BUILD_WORKFLOW.md](documentation/polish/BUILD_WORKFLOW.md)

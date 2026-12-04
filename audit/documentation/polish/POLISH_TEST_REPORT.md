@@ -47,3 +47,9 @@ Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No d
 - `just test-ui` passed 61 tests on the Windows host, including authenticated Wi-Fi loopback and peer replacement, simulated module and LiDAR controls, CANOPY protocol compatibility, Settings persistence, and the new stale-generation, concurrent filename and live preference regressions. The working-tree run included the initial maintainer LiDAR changes.
 - `just check-ui` passed formatting, native compilation and strict Clippy. Rerun on the Windows host allowed the local TCP tests to bind and connect to loopback.
 - The loopback verified signed commands and rejected stale peer work. Device-controlled module responses, LiDAR zoom and ROI, and disconnect during a scan exercised the simulated protocol. Physical USB, Bluetooth, Wi-Fi, and LiDAR remain in ISS-0046.
+
+## Phase 4
+
+- `just check-ui` and `just build-ui` passed. `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --locked --lib` passed all 48 tests, including scan error ownership and expanded-row eviction.
+- The current Windows binary with `--simulate` and `PINORA_SMOKE_EXIT_MS=900` exited 0. The same executable with `PINORA_SMOKE_EXIT_MS=invalid` exited 1. Window-error propagation also follows the inspected GPUI Windows quit path. No native GPU fault was injected.
+- Replayed the same release workload via `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --release --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`. Phase 4 measured 24.37 ms ingest, 0.14 ms grid rebuild, 6,079 runs and 191 KiB grid for 32,761 cells in 328 chunks. Baseline measured 25.44 ms and 0.14 ms respectively with equal run count and memory. Single runs show equivalent behavior on this fixture.

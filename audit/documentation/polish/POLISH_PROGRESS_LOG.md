@@ -25,3 +25,9 @@
 - Bound open, disconnect, rediscovery, command, pairing, and key-clear actions to the selected transport generation. The Wi-Fi peer gate rejects obsolete writes after a peer replacement and keeps telemetry and authentication events ordered.
 - Kept Dashboard mode, baud, and untouched Wi-Fi values synchronized with preferences. An edited draft remains independent. Wi-Fi port validity updates as the user types, and the connection button can cancel an in-flight open.
 - Moved JSON encoding and writes to a worker. Export takes a point-in-time history snapshot and claims a new output filename with exclusive creation.
+
+## 2026-12-03 — Phase 4
+
+- Pruned expanded log rows when the bounded history evicts records or is cleared. Retained expanded rows stay open.
+- Made native startup fail closed until GPUI successfully creates the window. Invalid smoke settings fail immediately with a non-zero exit status.
+- Replaced competing scan callbacks with one coherent background refresh. Recorded the newly found discovery race as ISS-0054.

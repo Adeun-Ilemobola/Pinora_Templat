@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::cell::Cell;
+use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{
@@ -10,13 +13,21 @@ use pinora_studio::{
     state::AppState,
 };
 
-fn main() {
+fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let smoke_exit_ms = std::env::var("PINORA_SMOKE_EXIT_MS")
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok());
+    let smoke_exit_ms = if let Some(raw) = std::env::var_os("PINORA_SMOKE_EXIT_MS") {
+        let Some(delay) = raw.to_str().and_then(|raw| raw.trim().parse::<u64>().ok()) else {
+            log::error!("PINORA_SMOKE_EXIT_MS must contain a nonnegative integer");
+            return ExitCode::FAILURE;
+        };
+        Some(delay)
+    } else {
+        None
+    };
     let simulated = std::env::args_os().any(|arg| arg == "--simulate");
+    let startup_status = Rc::new(Cell::new(ExitCode::FAILURE));
+    let window_status = Rc::clone(&startup_status);
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -64,6 +75,7 @@ fn main() {
                 cx.quit();
                 return;
             }
+            window_status.set(ExitCode::SUCCESS);
 
             if let Some(delay_ms) = smoke_exit_ms {
                 log::info!("Smoke-test auto-exit armed for {delay_ms} ms");
@@ -76,4 +88,5 @@ fn main() {
                 .detach();
             }
         });
+    startup_status.get()
 }

@@ -1,8 +1,8 @@
 # Issue Register — Operation MERIDIAN
 
-## Active operation POLISH (ISS-0047–ISS-0053)
+## Active operation POLISH (ISS-0047–ISS-0054)
 
-POLISH subtotal **5 Verified**, **2 Open** (1 Medium, 1 Low). Across recorded operations there are **53** issues (49 Verified, 1 Partially Fixed, 3 Open). ISS-0046 continues to cover the physical ESP32 bench and legacy Cargo cache limitation.
+POLISH subtotal **8 Verified** (1 High, 6 Medium, 1 Low). Across recorded operations there are **54** issues (52 Verified, 1 Partially Fixed, 1 Open). ISS-0046 continues to cover the physical ESP32 bench and legacy Cargo cache limitation.
 
 | ID | Severity | Type / Category | Confidence | Phase | Status | Summary |
 |---|---|---|---|---|---|---|
@@ -11,8 +11,9 @@ POLISH subtotal **5 Verified**, **2 Open** (1 Medium, 1 Low). Across recorded op
 | [ISS-0049](../issues/high/ISS-0049.md) | High | Defect / session lifetime | High | POLISH 3 | Verified | Generation-bound transport operations and Wi-Fi peer isolation |
 | [ISS-0050](../issues/medium/ISS-0050.md) | Medium | Defect / state synchronization | High | POLISH 3 | Verified | Dashboard connection drafts follow updated defaults until edited |
 | [ISS-0051](../issues/medium/ISS-0051.md) | Medium | Defect / export reliability | High | POLISH 3 | Verified | Background export retains snapshots and creates files without overwriting |
-| [ISS-0052](../issues/low/ISS-0052.md) | Low | Defect / bounded view state | High | POLISH 4 | Open | Expanded log IDs outlive retained records |
-| [ISS-0053](../issues/medium/ISS-0053.md) | Medium | Defect / startup verification | High | POLISH 4 | Open | A native window creation failure can exit with success |
+| [ISS-0052](../issues/low/ISS-0052.md) | Low | Defect / bounded view state | High | POLISH 4 | Verified | Evicted rows can no longer accumulate expansion state |
+| [ISS-0053](../issues/medium/ISS-0053.md) | Medium | Defect / startup verification | High | POLISH 4 | Verified | Native success status requires a created window |
+| [ISS-0054](../issues/medium/ISS-0054.md) | Medium | Defect / transport discovery | High | POLISH 4 | Verified | USB and SPP inventory reports and loading state agree |
 
 ## Historical MERIDIAN record
 
