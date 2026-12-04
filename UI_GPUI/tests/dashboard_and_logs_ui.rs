@@ -9,14 +9,17 @@ use gpui_kit::{
     AppContext as _, Bounds, Entity, Point, Size, TestAppContext, WindowBounds, WindowOptions,
     base::Root, px,
 };
+use pinora_protocol::MddeRfid;
 use pinora_protocol::auth::{KEY_BYTES, Key};
-use pinora_protocol::{MddeRfid, ModuleType};
 use pinora_studio::app::{AppShell, Route};
 use pinora_studio::init_app;
+use pinora_studio::modules::led::LedModule;
+use pinora_studio::modules::rangefinder::RangefinderModule;
+use pinora_studio::modules::rfid::RfidModule;
+use pinora_studio::modules::stepper::StepperModule;
 use pinora_studio::services::device_keys::DeviceKeys;
 use pinora_studio::services::mock_transport::sim_ids;
 use pinora_studio::settings::SettingsStore;
-use pinora_studio::state::registry::ModuleState;
 use pinora_studio::state::{AppState, ConnectionStatus};
 
 fn wait_for(
@@ -24,17 +27,17 @@ fn wait_for(
     handle: gpui_kit::WindowHandle<Root>,
     state: &Entity<AppState>,
     timeout: Duration,
-    cond: impl Fn(&AppState) -> bool,
+    cond: impl Fn(&AppState, &gpui_kit::App) -> bool,
 ) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         cx.run_until_parked();
         let met = cx
             .update_window(handle.into(), |_, window, cx| {
-                let satisfied = state.update(cx, |s, cx| {
+                state.update(cx, |s, cx| {
                     s.drain_events(cx);
-                    cond(s)
                 });
+                let satisfied = cond(state.read(cx), cx);
                 window.render_frame(cx);
                 satisfied
             })
@@ -88,25 +91,24 @@ fn dashboard_simulated_workflow_drives_modules_logs_and_paired_devices(cx: &mut 
     .expect("click simulated connect");
 
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
+        wait_for(cx, handle, &state, Duration::from_secs(3), |s, cx| {
             s.status() == ConnectionStatus::Connected
                 && s.system_info().is_some()
-                && s.registry().len() == 14
+                && s.modules().read(cx).len() == 14
         }),
         "Simulated ESP32 should connect and populate all 14 modules on Dashboard"
     );
 
     // Verify top-level Dashboard exposes all 8 non-LiDAR families (10 top-level cards)
-    // while hiding LiDAR and its 3 child modules.
+    // while hiding LiDAR and its 3 child modules, and verify AppShell exposes Service + ModuleHandler.
     cx.update(|cx| {
         let s = state.read(cx);
-        let top_level: Vec<_> = s
-            .registry()
-            .entries()
-            .iter()
-            .filter(|e| !e.has_parent() && e.module_type != ModuleType::Lidar)
-            .collect();
-        assert_eq!(top_level.len(), 10);
+        let modules = shell.read(cx).modules().read(cx);
+        assert_eq!(modules.dashboard_count(), 10);
+        assert_eq!(
+            shell.read(cx).service().active_transport_kind(),
+            s.active_transport()
+        );
         assert!(s.is_simulated());
         assert_eq!(s.paired_devices(), &["a1b2c3d4e5f6".to_string()]);
     });
@@ -122,24 +124,25 @@ fn dashboard_simulated_workflow_drives_modules_logs_and_paired_devices(cx: &mut 
     .expect("drive module buttons");
 
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-            let led_off = matches!(
-                s.registry().get(sim_ids::LED_1).map(|e| &e.state),
-                Some(ModuleState::Led(l)) if l.brightness == Some(0)
-            );
-            let ranging = matches!(
-                s.registry().get(sim_ids::RANGE_AUX).map(|e| &e.state),
-                Some(ModuleState::Rangefinder(r)) if r.is_ranging == Some(true)
-            );
-            let rfid_write = matches!(
-                s.registry().get(sim_ids::RFID_1).map(|e| &e.state),
-                Some(ModuleState::Rfid(rf)) if rf.mode == Some(MddeRfid::Write)
-            );
-            let stepper_origin = matches!(
-                s.registry().get(sim_ids::STEPPER_1).map(|e| &e.state),
-                Some(ModuleState::StepperMotor(st))
-                    if st.angle.map(|(a, _)| a.abs() < 0.01).unwrap_or(false)
-            );
+        wait_for(cx, handle, &state, Duration::from_secs(3), |s, cx| {
+            let m = s.modules().read(cx);
+            let led_off = m
+                .get_typed::<LedModule>(sim_ids::LED_1)
+                .is_some_and(|l| l.state().brightness == Some(0));
+            let ranging = m
+                .get_typed::<RangefinderModule>(sim_ids::RANGE_AUX)
+                .is_some_and(|r| r.state().is_ranging == Some(true));
+            let rfid_write = m
+                .get_typed::<RfidModule>(sim_ids::RFID_1)
+                .is_some_and(|rf| rf.state().mode == Some(MddeRfid::Write));
+            let stepper_origin = m
+                .get_typed::<StepperModule>(sim_ids::STEPPER_1)
+                .is_some_and(|st| {
+                    st.state()
+                        .angle
+                        .map(|(a, _)| a.abs() < 0.01)
+                        .unwrap_or(false)
+                });
             led_off && ranging && rfid_write && stepper_origin
         }),
         "LED toggle, Rangefinder start, RFID write mode, and Stepper MoveToOrigin should round-trip via UI clicks"
@@ -170,7 +173,7 @@ fn dashboard_simulated_workflow_drives_modules_logs_and_paired_devices(cx: &mut 
     .expect("forget paired key in settings");
 
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(2), |s| {
+        wait_for(cx, handle, &state, Duration::from_secs(2), |s, _| {
             s.paired_devices().is_empty()
         }),
         "Forgetting a paired device in Settings should remove it from AppState"
@@ -183,7 +186,7 @@ fn dashboard_simulated_workflow_drives_modules_logs_and_paired_devices(cx: &mut 
         window.click("transport-connect-action", cx);
         window.render_frame(cx);
         assert_eq!(state.read(cx).status(), ConnectionStatus::Disconnected);
-        assert!(state.read(cx).registry().is_empty());
+        assert!(state.read(cx).modules().read(cx).is_empty());
     })
     .expect("disconnect from dashboard");
 }

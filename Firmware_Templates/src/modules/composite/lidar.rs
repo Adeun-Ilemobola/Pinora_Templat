@@ -34,6 +34,7 @@ use crate::core::{
 };
 use crate::modules::actuators::servo::ServoModule;
 use crate::modules::sensors::rangefinder::Rangefinder;
+use pinora_protocol::ids::lookup::{LIDAR_RANGEFINDER, LIDAR_SERVO_X, LIDAR_SERVO_Y};
 use pinora_protocol::{
     command::ModuleCommand,
     global_definitions::ModuleType,
@@ -98,7 +99,7 @@ impl<'d> Lidar<'d> {
 
         let servo_x = ServoModule::new(
             pwm.clone(),
-            "servo_x".to_string(),
+            LIDAR_SERVO_X.to_string(),
             Channel::C1,
             config.clone(),
             Some(mc.id.clone()),
@@ -107,7 +108,7 @@ impl<'d> Lidar<'d> {
 
         let servo_y = ServoModule::new(
             pwm.clone(),
-            "servo_y".to_string(),
+            LIDAR_SERVO_Y.to_string(),
             Channel::C0,
             config.clone(),
             Some(mc.id.clone()),
@@ -116,7 +117,7 @@ impl<'d> Lidar<'d> {
 
         let rangefinder = Rangefinder::new(
             rangefinder_i2c,
-            "rangefinder".to_string(),
+            LIDAR_RANGEFINDER.to_string(),
             Some(mc.id.clone()),
             sender.clone(),
         )?;

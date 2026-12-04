@@ -1,32 +1,35 @@
 //! Authoritative GPUI reactive application state (`AppState`).
 //!
-//! Owns persisted settings, the active [`SessionManager`], connection/auth
-//! lifecycle, system telemetry, the [`ModuleRegistry`], and bounded protocol &
-//! console histories. Every blocking transport/discovery call runs on GPUI's
-//! background executor and feeds typed [`TransportEvent`]s back to the foreground
-//! entity in bounded batches so the UI thread never blocks.
+//! Coordinates persisted settings, the central communication [`Service`], the
+//! [`ModuleHandler`] entity, connection/auth lifecycle, system telemetry, and
+//! bounded protocol & console histories. Every blocking transport/discovery call
+//! runs on GPUI's background executor and drains typed [`TransportEvent`]s into
+//! the foreground entity in bounded batches so the UI thread never blocks.
 
 pub mod auth;
+pub mod commands;
 pub mod logs;
-pub mod registry;
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::Context;
+use gpui_kit::{AppContext as _, Context, Entity};
 use pinora_protocol::{IncomingCommand, ProtocolMessage, SystemInfo};
 
+use crate::modules::ModuleHandler;
 use crate::services::auth_link::DeviceAuthState;
-use crate::services::bluetooth_ports::{PortInfo, list_bluetooth_ports, list_serial_ports};
+use crate::services::bluetooth_ports::PortInfo;
 use crate::services::device_keys::DeviceKeys;
-use crate::services::session::SessionManager;
 use crate::services::wifi_transport::WifiListenerStatus;
-use crate::services::{TransportEvent, TransportEventPayload};
+use crate::services::{
+    ConnectOutcome, ConnectionRequest, SecurityCommand, Service, TransportEvent,
+    TransportEventPayload,
+};
 use crate::settings::{AppSettings, SettingsStore, TransportKind};
 use crate::state::auth::{AuthSummary, CommandEligibility, can_send_commands, describe_auth};
+use crate::state::commands::AppCommand;
 use crate::state::logs::{ConsoleHistory, LogHistory};
-use crate::state::registry::ModuleRegistry;
 
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_EVENTS_PER_TICK: usize = 128;
@@ -56,8 +59,8 @@ impl ConnectionStatus {
 
 /// Root reactive state entity shared by `AppShell` and all pages.
 pub struct AppState {
-    session: Arc<SessionManager>,
-    events_rx: Arc<Mutex<mpsc::Receiver<TransportEvent>>>,
+    service: Arc<Service>,
+    modules: Entity<ModuleHandler>,
     settings: SettingsStore,
     settings_error: Option<String>,
     session_gen: u64,
@@ -72,7 +75,6 @@ pub struct AppState {
     wifi_status: WifiListenerStatus,
     wifi_peer: Option<u64>,
     system_info: Option<SystemInfo>,
-    registry: ModuleRegistry,
     logs: LogHistory,
     console: ConsoleHistory,
 
@@ -93,11 +95,10 @@ impl AppState {
     /// and deterministic startup).
     pub fn new(settings: SettingsStore, keys: DeviceKeys, cx: &mut Context<Self>) -> Self {
         let paired_devices = keys.device_ids();
-        let (session, rx) = SessionManager::new(keys);
-        let session = Arc::new(session);
-        let events_rx = Arc::new(Mutex::new(rx));
+        let service = Arc::new(Service::new(keys));
+        let modules = cx.new(|_| ModuleHandler::new());
 
-        // Background foreground-executor drain loop delivering bounded batches at ~60 Hz.
+        // Foreground-executor drain loop delivering bounded batches at ~60 Hz.
         cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor().timer(EVENT_POLL_INTERVAL).await;
@@ -114,8 +115,8 @@ impl AppState {
         .detach();
 
         Self {
-            session,
-            events_rx,
+            service,
+            modules,
             settings,
             settings_error: None,
             session_gen: 0,
@@ -128,7 +129,6 @@ impl AppState {
             wifi_status: WifiListenerStatus::stopped(),
             wifi_peer: None,
             system_info: None,
-            registry: ModuleRegistry::default(),
             logs: LogHistory::default(),
             console: ConsoleHistory::default(),
             serial_ports: Vec::new(),
@@ -141,12 +141,24 @@ impl AppState {
         }
     }
 
-    /// Loads settings and device keys from the user's standard `%APPDATA%\PinoraStudio`
-    /// directory (importing legacy Tauri keys on first run if present).
+    /// Loads settings and device keys from `%APPDATA%\PinoraStudio`
+    /// (importing legacy Tauri keys read-only on first run if present).
     pub fn load_default(cx: &mut Context<Self>) -> Self {
         let settings = SettingsStore::load_default();
         let keys = DeviceKeys::load_default();
         Self::new(settings, keys, cx)
+    }
+
+    // ---- Core subsystem accessors ----
+
+    /// Central communication service managing Bluetooth, Wi-Fi, USB Serial, and Simulated transports.
+    pub fn service(&self) -> &Arc<Service> {
+        &self.service
+    }
+
+    /// Dedicated GPUI-managed [`ModuleHandler`] owning all registered desktop modules.
+    pub fn modules(&self) -> &Entity<ModuleHandler> {
+        &self.modules
     }
 
     // ---- Read-only state accessors ----
@@ -215,10 +227,6 @@ impl AppState {
         self.system_info.as_ref()
     }
 
-    pub fn registry(&self) -> &ModuleRegistry {
-        &self.registry
-    }
-
     pub fn logs(&self) -> &LogHistory {
         &self.logs
     }
@@ -261,6 +269,24 @@ impl AppState {
         cx.notify();
     }
 
+    // ---- Strongly typed application command dispatch ----
+
+    /// Central enum-driven command dispatcher separating application commands from
+    /// protocol wire commands and transport implementations.
+    pub fn dispatch(&mut self, command: AppCommand, cx: &mut Context<Self>) {
+        match command {
+            AppCommand::Connect(request) => self.connect(request, cx),
+            AppCommand::Disconnect => self.disconnect(cx),
+            AppCommand::SendDeviceCommand(cmd) => self.send_command(cmd, cx),
+            AppCommand::Security(sec) => self.execute_security(sec, cx),
+            AppCommand::RefreshPorts { force_bluetooth } => {
+                self.refresh_ports(force_bluetooth, cx);
+            }
+            AppCommand::ClearLogs => self.clear_logs(cx),
+            AppCommand::ClearConsole => self.clear_console(cx),
+        }
+    }
+
     // ---- Port discovery (off the UI thread) ----
 
     pub fn refresh_ports(&mut self, force_bluetooth: bool, cx: &mut Context<Self>) {
@@ -271,10 +297,11 @@ impl AppState {
         self.ports_error = None;
         cx.notify();
 
+        let service = Arc::clone(&self.service);
         cx.spawn(async move |weak, cx| {
             let (serial, bluetooth) = cx
                 .background_executor()
-                .spawn(async move { (list_serial_ports(), list_bluetooth_ports(force_bluetooth)) })
+                .spawn(async move { service.discover_ports(force_bluetooth) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.finish_port_refresh(serial, bluetooth);
@@ -302,125 +329,54 @@ impl AppState {
         self.ports_loading = false;
     }
 
-    // ---- Transport connection lifecycle ----
+    // ---- Unified transport connection lifecycle ----
 
-    pub fn connect_serial(&mut self, port_name: String, baud_rate: u32, cx: &mut Context<Self>) {
-        let trimmed = port_name.trim().to_string();
-        if trimmed.is_empty() {
-            self.status_error = Some("Select a serial port before connecting.".into());
-            cx.notify();
-            return;
+    /// Connects or starts any supported transport through the central [`Service`].
+    pub fn connect(&mut self, request: ConnectionRequest, cx: &mut Context<Self>) {
+        match &request {
+            ConnectionRequest::Serial { port_name, .. } if port_name.trim().is_empty() => {
+                self.status_error = Some("Select a serial port before connecting.".into());
+                cx.notify();
+                return;
+            }
+            ConnectionRequest::Bluetooth { port_name } if port_name.trim().is_empty() => {
+                self.status_error =
+                    Some("Select a paired outgoing Bluetooth COM port before connecting.".into());
+                cx.notify();
+                return;
+            }
+            _ => {}
         }
+
         let op_gen = self.begin_transition(
             ConnectionStatus::Connecting,
-            Some(TransportKind::Serial),
-            Some(format!("{trimmed} @ {baud_rate}")),
+            Some(request.transport_kind()),
+            Some(request.target_label()),
+            cx,
         );
-        let session = Arc::clone(&self.session);
+        let service = Arc::clone(&self.service);
         cx.notify();
 
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.connect_serial(&trimmed, baud_rate, op_gen) })
+                .spawn(async move { service.connect(request, op_gen) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.session_gen != op_gen {
                     return;
                 }
                 match result {
-                    Ok(auth) => {
+                    Ok(ConnectOutcome::Connected { auth }) => {
                         this.status = ConnectionStatus::Connected;
                         this.auth = auth;
                         this.status_error = None;
                     }
-                    Err(err) => {
-                        this.status = ConnectionStatus::Error;
-                        this.active_transport = None;
-                        this.active_target = None;
-                        this.status_error = Some(err);
-                    }
-                }
-                this.drain_events(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn connect_bluetooth(&mut self, port_name: String, cx: &mut Context<Self>) {
-        let trimmed = port_name.trim().to_string();
-        if trimmed.is_empty() {
-            self.status_error =
-                Some("Select a paired outgoing Bluetooth COM port before connecting.".into());
-            cx.notify();
-            return;
-        }
-        let op_gen = self.begin_transition(
-            ConnectionStatus::Connecting,
-            Some(TransportKind::Bluetooth),
-            Some(format!("{trimmed} (Bluetooth SPP)")),
-        );
-        let session = Arc::clone(&self.session);
-        cx.notify();
-
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { session.connect_bluetooth(&trimmed, op_gen) })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
-                    return;
-                }
-                match result {
-                    Ok(auth) => {
-                        this.status = ConnectionStatus::Connected;
-                        this.auth = auth;
-                        this.status_error = None;
-                    }
-                    Err(err) => {
-                        this.status = ConnectionStatus::Error;
-                        this.active_transport = None;
-                        this.active_target = None;
-                        this.status_error = Some(err);
-                    }
-                }
-                this.drain_events(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn start_wifi_listener(&mut self, port: u16, bind: Option<String>, cx: &mut Context<Self>) {
-        let clean_bind = bind.map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
-        let label = format!("{}:{port}", clean_bind.as_deref().unwrap_or("0.0.0.0"));
-        let op_gen = self.begin_transition(
-            ConnectionStatus::Connecting,
-            Some(TransportKind::Wifi),
-            Some(label),
-        );
-        let session = Arc::clone(&self.session);
-        cx.notify();
-
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(
-                    async move { session.start_wifi_listener(port, clean_bind.as_deref(), op_gen) },
-                )
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
-                    return;
-                }
-                match result {
-                    Ok(wifi_status) => {
+                    Ok(ConnectOutcome::Listening { status }) => {
                         this.status = ConnectionStatus::Listening;
                         this.active_target =
-                            Some(format!("{}:{}", wifi_status.bind_address, wifi_status.port));
-                        this.wifi_status = wifi_status;
+                            Some(format!("{}:{}", status.bind_address, status.port));
+                        this.wifi_status = status;
                         this.status_error = None;
                     }
                     Err(err) => {
@@ -428,7 +384,7 @@ impl AppState {
                         this.active_transport = None;
                         this.active_target = None;
                         this.wifi_status = WifiListenerStatus::stopped();
-                        this.status_error = Some(err);
+                        this.status_error = Some(err.to_string());
                     }
                 }
                 this.drain_events(cx);
@@ -436,48 +392,32 @@ impl AppState {
             });
         })
         .detach();
+    }
+
+    pub fn connect_serial(&mut self, port_name: String, baud_rate: u32, cx: &mut Context<Self>) {
+        self.connect(
+            ConnectionRequest::Serial {
+                port_name,
+                baud_rate,
+            },
+            cx,
+        );
+    }
+
+    pub fn connect_bluetooth(&mut self, port_name: String, cx: &mut Context<Self>) {
+        self.connect(ConnectionRequest::Bluetooth { port_name }, cx);
+    }
+
+    pub fn start_wifi_listener(&mut self, port: u16, bind: Option<String>, cx: &mut Context<Self>) {
+        self.connect(ConnectionRequest::Wifi { port, bind }, cx);
     }
 
     pub fn connect_simulated(&mut self, cx: &mut Context<Self>) {
-        let op_gen = self.begin_transition(
-            ConnectionStatus::Connecting,
-            Some(TransportKind::Simulated),
-            Some("Simulated ESP32".into()),
-        );
-        let session = Arc::clone(&self.session);
-        cx.notify();
-
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { session.connect_simulated(op_gen) })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
-                    return;
-                }
-                match result {
-                    Ok(auth) => {
-                        this.status = ConnectionStatus::Connected;
-                        this.auth = auth;
-                        this.status_error = None;
-                    }
-                    Err(err) => {
-                        this.status = ConnectionStatus::Error;
-                        this.active_transport = None;
-                        this.active_target = None;
-                        this.status_error = Some(err);
-                    }
-                }
-                this.drain_events(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        self.connect(ConnectionRequest::Simulated, cx);
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
-        let generation = self.begin_transition(ConnectionStatus::Disconnected, None, None);
+        let generation = self.begin_transition(ConnectionStatus::Disconnected, None, None, cx);
         self.close_session(generation, cx);
 
         // Discard any already-queued events from the ended session.
@@ -486,9 +426,9 @@ impl AppState {
     }
 
     fn close_session(&self, generation: u64, cx: &Context<Self>) {
-        let session = Arc::clone(&self.session);
+        let service = Arc::clone(&self.service);
         cx.background_executor()
-            .spawn(async move { session.disconnect(generation) })
+            .spawn(async move { service.disconnect(generation) })
             .detach();
     }
 
@@ -516,12 +456,12 @@ impl AppState {
         self.command_in_flight = true;
         let op_gen = self.session_gen;
         let wifi_peer = self.wifi_peer;
-        let session = Arc::clone(&self.session);
+        let service = Arc::clone(&self.service);
 
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.send_command(op_gen, wifi_peer, &command) })
+                .spawn(async move { service.send(op_gen, wifi_peer, &command) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.session_gen != op_gen || this.wifi_peer != wifi_peer {
@@ -529,7 +469,7 @@ impl AppState {
                 }
                 this.command_in_flight = false;
                 if let Err(err) = result {
-                    this.command_error = Some(err);
+                    this.command_error = Some(err.to_string());
                 }
                 this.drain_events(cx);
                 cx.notify();
@@ -539,74 +479,48 @@ impl AppState {
         .detach();
     }
 
-    pub fn pair_device(&mut self, cx: &mut Context<Self>) {
+    pub fn execute_security(&mut self, command: SecurityCommand, cx: &mut Context<Self>) {
+        let is_forget = matches!(command, SecurityCommand::ForgetDevice { .. });
         let op_gen = self.session_gen;
-        let session = Arc::clone(&self.session);
+        let service = Arc::clone(&self.service);
+
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { session.provision_device_key(op_gen) })
+                .spawn(async move { service.execute_security(op_gen, command) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
+                if !is_forget && this.session_gen != op_gen {
                     return;
                 }
-                if let Err(err) = result {
-                    this.command_error = Some(err);
+                match result {
+                    Ok(devices) => {
+                        if is_forget {
+                            this.paired_devices = devices;
+                            this.command_error = None;
+                        }
+                    }
+                    Err(err) => {
+                        this.command_error = Some(err.to_string());
+                    }
                 }
                 this.drain_events(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub fn pair_device(&mut self, cx: &mut Context<Self>) {
+        self.execute_security(SecurityCommand::ProvisionKey, cx);
     }
 
     pub fn clear_device_key(&mut self, cx: &mut Context<Self>) {
-        let op_gen = self.session_gen;
-        let session = Arc::clone(&self.session);
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { session.clear_device_key(op_gen) })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.session_gen != op_gen {
-                    return;
-                }
-                if let Err(err) = result {
-                    this.command_error = Some(err);
-                }
-                this.drain_events(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        self.execute_security(SecurityCommand::ClearKey, cx);
     }
 
     pub fn forget_device_key(&mut self, device_id: String, cx: &mut Context<Self>) {
-        let session = Arc::clone(&self.session);
-        cx.spawn(async move |weak, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    session.forget_device_key(&device_id)?;
-                    Ok::<Vec<String>, String>(session.list_paired_devices())
-                })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                match result {
-                    Ok(devices) => {
-                        this.paired_devices = devices;
-                        this.command_error = None;
-                    }
-                    Err(err) => {
-                        this.command_error = Some(err);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.execute_security(SecurityCommand::ForgetDevice { device_id }, cx);
     }
 
     pub fn clear_logs(&mut self, cx: &mut Context<Self>) {
@@ -620,34 +534,20 @@ impl AppState {
     }
 
     /// Directly ingests a validated [`ProtocolMessage`] into log history, system
-    /// telemetry, and the module registry (used by replay harnesses and integration tests).
+    /// telemetry, and the [`ModuleHandler`] (used by replay harnesses and integration tests).
     pub fn ingest_protocol_message(&mut self, msg: ProtocolMessage, cx: &mut Context<Self>) {
-        self.logs.push(msg.clone());
-        match msg {
-            ProtocolMessage::Registration(reg) => self.registry.register(&reg),
-            ProtocolMessage::ModuleEvent(pkg) => self.registry.apply_event(&pkg),
-            ProtocolMessage::System(info) => self.system_info = Some(info),
-            ProtocolMessage::Auth(_) => {}
-        }
+        self.apply_protocol_message(msg, cx);
         cx.notify();
     }
 
-    /// Drains up to `MAX_EVENTS_PER_TICK` queued transport events and updates
-    /// state in one notification pass.
+    /// Drains up to `MAX_EVENTS_PER_TICK` queued transport events from [`Service`]
+    /// and updates state in one notification pass.
     pub fn drain_events(&mut self, cx: &mut Context<Self>) -> usize {
         // A fast peer may emit events before its listener is installed.
         if self.status == ConnectionStatus::Connecting {
             return 0;
         }
-        let mut batch = Vec::new();
-        if let Ok(rx) = self.events_rx.lock() {
-            while batch.len() < MAX_EVENTS_PER_TICK {
-                match rx.try_recv() {
-                    Ok(ev) => batch.push(ev),
-                    Err(_) => break,
-                }
-            }
-        }
+        let batch = self.service.drain_events(MAX_EVENTS_PER_TICK);
         if batch.is_empty() {
             return 0;
         }
@@ -663,14 +563,43 @@ impl AppState {
         applied
     }
 
+    fn apply_protocol_message(&mut self, msg: ProtocolMessage, cx: &mut Context<Self>) {
+        self.logs.push(msg.clone());
+        match msg {
+            ProtocolMessage::Registration(reg) => {
+                self.modules.update(cx, |handler, cx| {
+                    handler.register(&reg);
+                    cx.notify();
+                });
+            }
+            ProtocolMessage::ModuleEvent(pkg) => {
+                self.modules.update(cx, |handler, cx| {
+                    if handler.route_event(&pkg) {
+                        cx.notify();
+                    }
+                });
+            }
+            ProtocolMessage::System(info) => self.system_info = Some(info),
+            ProtocolMessage::Auth(_) => {}
+        }
+    }
+
+    fn clear_modules(&mut self, cx: &mut Context<Self>) {
+        self.modules.update(cx, |handler, cx| {
+            handler.clear();
+            cx.notify();
+        });
+    }
+
     fn begin_transition(
         &mut self,
         status: ConnectionStatus,
         transport: Option<TransportKind>,
         target: Option<String>,
+        cx: &mut Context<Self>,
     ) -> u64 {
         self.session_gen += 1;
-        self.session.select_generation(self.session_gen);
+        self.service.select_generation(self.session_gen);
         self.status = status;
         self.active_transport = transport;
         self.active_target = target;
@@ -680,7 +609,7 @@ impl AppState {
         self.wifi_status = WifiListenerStatus::stopped();
         self.wifi_peer = None;
         self.system_info = None;
-        self.registry.clear();
+        self.clear_modules(cx);
         self.command_queue.clear();
         self.command_in_flight = false;
         self.session_gen
@@ -693,13 +622,7 @@ impl AppState {
 
         match event.payload {
             TransportEventPayload::Protocol(msg) => {
-                self.logs.push(msg.clone());
-                match msg {
-                    ProtocolMessage::Registration(reg) => self.registry.register(&reg),
-                    ProtocolMessage::ModuleEvent(pkg) => self.registry.apply_event(&pkg),
-                    ProtocolMessage::System(info) => self.system_info = Some(info),
-                    ProtocolMessage::Auth(_) => {}
-                }
+                self.apply_protocol_message(msg, cx);
             }
             TransportEventPayload::Console(line) => {
                 self.console.push(line);
@@ -711,7 +634,7 @@ impl AppState {
                 );
                 self.auth = auth_state;
                 if refresh_keys {
-                    self.paired_devices = self.session.list_paired_devices();
+                    self.paired_devices = self.service.list_paired_devices();
                 }
             }
             TransportEventPayload::WifiPeerConnected { peer, peer_id } => {
@@ -723,16 +646,16 @@ impl AppState {
                 self.command_error = None;
                 self.auth = DeviceAuthState::Idle;
                 self.system_info = None;
-                self.registry.clear();
+                self.clear_modules(cx);
                 self.command_queue.clear();
                 self.command_in_flight = false;
 
                 // Request fresh device topology on peer connect (protocol v1/v2).
-                let session = Arc::clone(&self.session);
+                let service = Arc::clone(&self.service);
                 let generation = self.session_gen;
                 cx.background_executor()
                     .spawn(async move {
-                        if let Err(err) = session.request_rediscovery(generation, Some(peer_id)) {
+                        if let Err(err) = service.request_rediscovery(generation, Some(peer_id)) {
                             log::warn!("Rediscovery after Wi-Fi peer connect failed: {err}");
                         }
                     })
@@ -752,12 +675,12 @@ impl AppState {
                 self.auth = DeviceAuthState::Idle;
                 self.command_error = None;
                 self.system_info = None;
-                self.registry.clear();
+                self.clear_modules(cx);
                 self.command_queue.clear();
                 self.command_in_flight = false;
             }
             TransportEventPayload::ConnectionLost { transport, reason } => {
-                let generation = self.begin_transition(ConnectionStatus::Error, None, None);
+                let generation = self.begin_transition(ConnectionStatus::Error, None, None, cx);
                 self.status_error = Some(format!("{} disconnected: {reason}", transport.label()));
                 self.close_session(generation, cx);
             }
@@ -769,7 +692,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::TestAppContext;
 
     #[gpui_kit::test]
     fn a_scan_keeps_the_successful_inventory_and_reports_the_failed_one(cx: &mut TestAppContext) {

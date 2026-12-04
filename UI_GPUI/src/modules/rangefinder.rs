@@ -1,10 +1,11 @@
-//! VL53L1X Rangefinder module card: distance readout (`mm`), ranging badge,
-//! reported budget & mode, Start/Stop ranging, timing budget (`u16`) input,
-//! Short/Long distance mode controls, and last invalid measurement notice.
+//! Self-contained VL53L1X Rangefinder desktop module: state, protocol event
+//! handling, command controls, and GPUI card rendering.
+
+use std::any::Any;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -17,14 +18,16 @@ use gpui_kit::{
     div, px,
 };
 use pinora_protocol::{
-    IncomingCommand, ModuleCommand, RangefinderCommandPayload, RangefinderDistanceMode,
+    IncomingCommand, ModuleCommand, ModuleEvent, RangefinderCommandPayload,
+    RangefinderDistanceMode, RangefinderEvent, Registration,
 };
 
 use crate::components::module_card::{
     module_card, module_command_gate, module_footer_notices, parent_controlled_banner,
     telemetry_panel,
 };
-use crate::state::registry::ModuleState;
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 /// Parses a valid VL53L1X timing budget (`0..=65535` whole milliseconds).
@@ -32,8 +35,116 @@ pub fn parse_timing_budget(raw: &str) -> Option<u16> {
     raw.trim().parse::<u16>().ok()
 }
 
+/// VL53L1X rangefinder state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RangefinderState {
+    pub range_mm: Option<u16>,
+    pub is_ranging: Option<bool>,
+    pub timing_budget_ms: Option<u16>,
+    pub distance_mode: Option<RangefinderDistanceMode>,
+    pub invalid_status: Option<String>,
+}
+
+/// Self-contained Rangefinder desktop module owning its state and retained card view.
+pub struct RangefinderModule {
+    meta: ModuleMeta,
+    state: RangefinderState,
+    view: Option<Entity<RangefinderCard>>,
+}
+
+impl RangefinderModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: RangefinderState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &RangefinderState {
+        &self.state
+    }
+}
+
+impl Module for RangefinderModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::Rangefinder(ev) = event else {
+            return false;
+        };
+        match ev {
+            RangefinderEvent::Range { millimeters } => self.state.range_mm = Some(*millimeters),
+            RangefinderEvent::RangingState { is_ranging } => {
+                self.state.is_ranging = Some(*is_ranging);
+            }
+            RangefinderEvent::TimingBudget { milliseconds } => {
+                self.state.timing_budget_ms = Some(*milliseconds);
+            }
+            RangefinderEvent::DistanceMode { mode } => {
+                self.state.distance_mode = Some(mode.clone())
+            }
+            RangefinderEvent::InvalidMeasurement { status } => {
+                self.state.invalid_status = Some(status.clone());
+            }
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let initial_mode = self
+            .state
+            .distance_mode
+            .clone()
+            .unwrap_or(RangefinderDistanceMode::Long);
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| {
+                    RangefinderCard::new(
+                        state.clone(),
+                        modules,
+                        module_id,
+                        initial_mode,
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`RangefinderModule`].
 pub struct RangefinderCard {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     budget_input: Entity<InputState>,
     draft_mode: RangefinderDistanceMode,
@@ -42,43 +153,37 @@ pub struct RangefinderCard {
 }
 
 impl RangefinderCard {
-    pub fn new(
+    fn new(
         state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
         module_id: String,
+        initial_mode: RangefinderDistanceMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_mode = match state.read(cx).registry().get(&module_id).map(|e| &e.state) {
-            Some(ModuleState::Rangefinder(rf)) => rf
-                .distance_mode
-                .clone()
-                .unwrap_or(RangefinderDistanceMode::Long),
-            _ => RangefinderDistanceMode::Long,
-        };
         let budget_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 50"));
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
 
         Self {
             state,
+            modules,
             module_id,
             budget_input,
             draft_mode: initial_mode,
             sent: false,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub_state, sub_modules],
         }
     }
 
     fn send(&mut self, payload: RangefinderCommandPayload, cx: &mut Context<Self>) {
         self.sent = true;
-        let id = self.module_id.clone();
+        let cmd = IncomingCommand {
+            id: self.module_id.clone(),
+            command: ModuleCommand::Rangefinder(payload),
+        };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::Rangefinder(payload),
-                },
-                cx,
-            );
+            s.dispatch(AppCommand::SendDeviceCommand(cmd), cx)
         });
         cx.notify();
     }
@@ -86,26 +191,28 @@ impl RangefinderCard {
 
 impl Render for RangefinderCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::Rangefinder(rf) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<RangefinderModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
-        let connected = s.status() == ConnectionStatus::Connected;
-        let eligibility = s.command_eligibility();
-        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
-        let cmd_err = s.command_error().map(str::to_string);
-
+        let rf = module.state();
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
         let range_mm = rf.range_mm;
         let is_ranging = rf.is_ranging;
         let budget_ms = rf.timing_budget_ms;
         let dist_mode = rf.distance_mode.clone();
         let invalid = rf.invalid_status.clone();
+
+        let s = self.state.read(cx);
+        let connected = s.status() == ConnectionStatus::Connected;
+        let eligibility = s.command_eligibility();
+        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
+        let cmd_err = s.command_error().map(str::to_string);
 
         let budget_draft = parse_timing_budget(&self.budget_input.read(cx).value());
         let theme = cx.theme();

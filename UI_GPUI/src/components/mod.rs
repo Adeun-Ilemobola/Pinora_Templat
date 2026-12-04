@@ -1,7 +1,8 @@
-//! Reusable native GPUI desktop components for Pinora Studio.
+//! Reusable shared native GPUI desktop components for Pinora Studio.
+//!
+//! Individual hardware module implementations live in [`crate::modules`].
 
 pub mod module_card;
-pub mod modules;
 pub mod pivot_slider;
 pub mod security_card;
 pub mod stats_card;

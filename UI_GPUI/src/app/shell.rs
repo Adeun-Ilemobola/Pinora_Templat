@@ -24,26 +24,32 @@ use gpui_kit::{
     px,
 };
 
+use std::sync::Arc;
+
 use crate::{
     APP_VERSION,
     app::{CycleAppearance, GoDashboard, GoLidar, GoLogs, GoSettings, Route, ToggleSidebar},
+    modules::ModuleHandler,
     pages::{
         dashboard::DashboardPage,
         lidar::LidarPage,
         logs::LogsPage,
         settings::{SettingsCallbacks, render_settings_page},
     },
+    services::Service,
     services::device_keys::DeviceKeys,
     settings::{AppSettings, SettingsStore, TransportKind},
     state::{AppState, ConnectionStatus, auth::AuthTone},
     theme::{AppearanceMode, ColorPalette, PinoraThemeState, apply_theme},
 };
 
-/// Persistent desktop shell owning active navigation route, shared [`AppState`],
-/// OS appearance synchronization, and top-level keyboard shortcuts.
+/// Persistent desktop shell composing navigation, themes, shared [`AppState`],
+/// the central communication [`Service`], and the [`ModuleHandler`].
 pub struct AppShell {
     active_route: Route,
     state: Entity<AppState>,
+    service: Arc<Service>,
+    modules: Entity<ModuleHandler>,
     dashboard: Entity<DashboardPage>,
     lidar: Entity<LidarPage>,
     logs: Entity<LogsPage>,
@@ -64,9 +70,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (appearance, palette) = {
-            let s = state.read(cx).settings();
-            (s.appearance, s.palette)
+        let (appearance, palette, service, modules) = {
+            let s = state.read(cx);
+            (
+                s.settings().appearance,
+                s.settings().palette,
+                Arc::clone(s.service()),
+                s.modules().clone(),
+            )
         };
         apply_theme(appearance, palette, Some(window), cx);
 
@@ -81,20 +92,33 @@ impl AppShell {
             }
         });
         let state_sub = cx.observe(&state, |_, _, cx| cx.notify());
+        let modules_sub = cx.observe(&modules, |_, _, cx| cx.notify());
 
         Self {
             active_route: Route::Dashboard,
             state,
+            service,
+            modules,
             dashboard,
             lidar,
             logs,
             focus_handle,
-            _subscriptions: vec![appearance_sub, state_sub],
+            _subscriptions: vec![appearance_sub, state_sub, modules_sub],
         }
     }
 
     pub fn state(&self) -> &Entity<AppState> {
         &self.state
+    }
+
+    /// Central communication [`Service`] managing desktop ↔ ESP32 transports.
+    pub fn service(&self) -> &Arc<Service> {
+        &self.service
+    }
+
+    /// Dedicated [`ModuleHandler`] owning all registered desktop hardware modules.
+    pub fn modules(&self) -> &Entity<ModuleHandler> {
+        &self.modules
     }
 
     pub fn active_route(&self) -> Route {
@@ -176,7 +200,7 @@ impl AppShell {
         let active_transport = state.active_transport();
         let is_simulated = state.is_simulated();
         let auth_summary = state.auth_summary();
-        let module_count = state.registry().len();
+        let module_count = self.modules.read(cx).len();
 
         let status_dot_color = match conn_status {
             ConnectionStatus::Connected => {

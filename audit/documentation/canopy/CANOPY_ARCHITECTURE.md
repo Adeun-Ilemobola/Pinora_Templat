@@ -31,20 +31,34 @@ UI_GPUI/
 │   ├── settings/
 │   │   └── mod.rs               # Native JSON persistence (%APPDATA%/PinoraStudio/settings.json)
 │   ├── state/
-│   │   ├── mod.rs               # AppState GPUI Entity: single authoritative domain store
+│   │   ├── mod.rs               # AppState GPUI Entity: reactive session/telemetry/settings state + FIFO queue
+│   │   ├── commands.rs          # Strongly typed AppCommand enum (Connect, Disconnect, SendDeviceCommand, Security, ...)
 │   │   ├── auth.rs              # AuthSummary, CommandEligibility, describe_auth(), can_send_commands()
-│   │   ├── logs.rs              # Bounded 5,000-entry LogHistory, cached describe/search, JSON export
-│   │   └── registry.rs          # Insertion-ordered ModuleRegistry & per-family plain Rust state structs
+│   │   └── logs.rs              # Bounded 5,000-entry LogHistory, cached describe/search, JSON export
+│   ├── modules/
+│   │   ├── mod.rs               # Shared Module trait, ModuleMeta, default lifecycle & command helpers
+│   │   ├── handler.rs           # Dedicated ModuleHandler (insertion-ordered Vec<Box<dyn Module>>, O(1) UUID & ModuleLookupId)
+│   │   ├── led.rs               # Self-contained LED state, Module impl & retained GPUI LedCard
+│   │   ├── servo.rs             # Self-contained Servo state, Module impl & retained GPUI ServoCard
+│   │   ├── button.rs            # Self-contained Button state, Module impl & stateless card
+│   │   ├── imu.rs               # Self-contained IMU state, Module impl & retained GPUI ImuCard
+│   │   ├── rangefinder.rs       # Self-contained VL53L1X state, Module impl & retained GPUI RangefinderCard
+│   │   ├── remote_receiver.rs   # Self-contained IR Remote state, Module impl & stateless card
+│   │   ├── rfid.rs              # Self-contained RFID state, Module impl & retained GPUI RfidCard
+│   │   ├── stepper.rs           # Self-contained Stepper state, Module impl & retained GPUI StepperCard
+│   │   └── lidar.rs             # Self-contained composite LiDAR state & Module impl (dedicated route)
 │   ├── services/
-│   │   ├── mod.rs               # TransportEvent enum, SessionHandle, SessionCommand dispatch
+│   │   ├── mod.rs               # TransportEvent enum & Service re-exports
+│   │   ├── service.rs           # Central enum-driven Service (CommunicationTransport, ConnectionRequest, SecurityCommand, ServiceError)
+│   │   ├── bluetooth_transport.rs # Dedicated self-contained Bluetooth Classic SPP transport
 │   │   ├── line_classifier.rs   # Single-pass Wire bytes → ProtocolMessage | AuthMessage | Console
 │   │   ├── device_keys.rs       # Paired-device HMAC key store + read-only legacy import
 │   │   ├── auth_link.rs         # Protocol v2 mutual HMAC-SHA256 handshake & signing (pure logic)
 │   │   ├── bluetooth_ports.rs   # Windows outgoing SPP COM PnP discovery + 10 s TTL cache
-│   │   ├── serial_transport.rs  # USB Serial (DTR/RTS) & Bluetooth SPP reader/writer lifecycle
+│   │   ├── serial_transport.rs  # USB Serial (DTR/RTS) & shared COM framing/reader lifecycle
 │   │   ├── wifi_transport.rs    # Authenticated TCP listener (5 s deadline, peer replace, HMAC)
 │   │   ├── mock_transport.rs    # Deterministic simulated ESP32 transport (clearly badged Simulated)
-│   │   └── session.rs           # Unified SessionManager coordinating transports & background pump
+│   │   └── session.rs           # Backward-compatible re-export of Service
 │   ├── lidar/
 │   │   ├── mod.rs
 │   │   ├── geometry.rs          # Pure 181x181 grid/pivot math, ROI/step validation, chunking, colors
@@ -56,17 +70,19 @@ UI_GPUI/
 │   │   ├── security_card.rs     # Device security status, USB Pair/Clear, paired-device management
 │   │   ├── module_card.rs       # Standardized card anatomy + ParentControlledState banner
 │   │   ├── pivot_slider.rs      # Custom GPUI neutral-center (-90°..+90°) bidirectional slider
-│   │   ├── stepper_dial.rs      # Custom GPUI circular multi-turn rotary dial canvas
-│   │   └── modules/             # Concrete views for LED, Servo, Button, IMU, Rangefinder, Remote, RFID, Stepper
+│   │   └── stepper_dial.rs      # Custom GPUI circular multi-turn rotary dial canvas
 │   └── pages/
 │       ├── mod.rs
-│       ├── dashboard.rs         # Overview: Transport + Stats + Security + Module grid
-│       ├── lidar.rs             # Dedicated LiDAR workspace (Viewport + ROI + Scan + Child Servos)
+│       ├── dashboard.rs         # Overview: Transport + Stats + Security + ModuleHandler grid (zero module-type coupling)
+│       ├── lidar.rs             # Dedicated LiDAR workspace (Viewport + ROI + Home (0°,0°) + Scan + Child Servos)
 │       ├── logs.rs              # Virtualized 5,000-entry Protocol Logs + Device Console tab
 │       └── settings.rs          # Appearance, 5-Palette selector, Paired Devices, Transport defaults
 └── tests/
     ├── protocol_compat.rs       # 120 golden wire vectors + auth + framing compatibility suite
     ├── session_lifecycle.rs     # Serial/BT/Wi-Fi loopback + MockTransport end-to-end tests
+    ├── dashboard_and_logs_ui.rs # Headless GPUI end-to-end Dashboard, Modules, Logs & Settings tests
+    ├── lidar_viz_and_bench.rs   # Headless GPUI LiDAR scan, homing & 32,761-cell synthetic benchmark
+    ├── integration_hardening.rs # Disconnect recovery, shortcuts & responsive viewport sweep
     └── ui_smoke.rs              # Headless #[gpui_kit::test] UI & theme/navigation tests
 ```
 
@@ -74,10 +90,12 @@ UI_GPUI/
 
 | Subsystem | State Owner | Who Mutates | Who Observes | Threading Boundary |
 |---|---|---|---|---|
-| **Session & Domain State** (`connection`, `auth`, `system_info`, `registry`, `logs`, `console`) | `Entity<AppState>` | `AppState` methods (user actions + foreground drain loop) | `AppShell`, `DashboardPage`, `LidarPage`, `LogsPage`, `SettingsPage` | Mutated strictly on GPUI foreground thread |
-| **Hardware Transport I/O** (`SerialTransport`, `WifiTransport`, `MockTransport`, `DeviceKeys`) | `SessionManager` (behind `Arc<Mutex<...>>` / worker threads) | Dedicated OS I/O threads & `background_executor` | Emits `TransportEvent` over `std::sync::mpsc` channel | Never runs blocking I/O on GPUI UI thread |
+| **Shared Device IDs & Wire Contracts** (`protocol/src/ids.rs`, `command.rs`, `module_event.rs`) | `pinora-protocol` crate | Authoritative compile-time source of truth | `Firmware_Templates`, `UI_GPUI`, `tests/firmware-host` | Pure shared Rust types |
+| **Communication Service** (`Service`, `CommunicationTransport::{UsbSerial, Bluetooth, Wifi, Simulated}`, `DeviceKeys`) | `Arc<Service>` (accessible from `AppShell` and `AppState`) | Dedicated OS I/O threads & `background_executor` | Emits `TransportEvent` drained by `AppState` | Never runs blocking I/O on GPUI UI thread |
+| **Desktop Modules** (`ModuleHandler`, `Vec<Box<dyn Module>>`) | `Entity<ModuleHandler>` (accessible from `AppShell` and `AppState`) | `AppState` (protocol registration/event routing) & `DashboardPage` (lazy view init) | `AppShell`, `DashboardPage`, `LidarPage`, concrete module cards | Mutated strictly on GPUI foreground thread |
+| **Application & Session State** (`connection`, `auth`, `system_info`, `logs`, `console`, `settings`) | `Entity<AppState>` | `AppState::dispatch(AppCommand)` & foreground drain loop | `AppShell`, `DashboardPage`, `LidarPage`, `LogsPage`, `SettingsPage`, module cards | Mutated strictly on GPUI foreground thread |
 | **Theme & Appearance** | GPUI Kit global `Theme` + `AppState.settings` | `theme::apply_theme()` via `Theme::update(cx, ...)` | Every GPUI view via `cx.theme()` | Foreground thread; OS appearance observer on `Window` |
-| **Widget Draft State** (`InputState`, `SelectState`, `SliderState`, ROI draft, hover cell) | Owning View (`DashboardPage`, `LidarPage`, `LogsPage`, `ModuleView`) | Local view event handlers | Local view only | Created in `new()`, never recreated in `render()` |
+| **Widget Draft State** (`InputState`, `SelectState`, `SliderState`, ROI draft, hover cell) | Owning View / Module Card (`TransportCard`, `LidarPage`, `LogsPage`, `<Family>Card`) | Local view event handlers | Local view only | Created once in `new()`, never recreated in `render()` |
 
 ## 4. Concurrency & Shutdown Invariants
 

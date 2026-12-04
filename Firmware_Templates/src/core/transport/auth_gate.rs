@@ -12,6 +12,7 @@
 //! the handshake.
 
 use pinora_protocol::auth::{is_provisioning_command, Decision, DeviceSession, Key, Nonce};
+use pinora_protocol::ids::SYSTEM_LOG_SOURCE_ID;
 use pinora_protocol::{
     parse_command_line, CommandLine, EventPackage, IncomingCommand, LogPriority, ModuleCommand,
     ModuleEvent, ProtocolMessage, SysLogEvent, SystemCommand,
@@ -47,10 +48,10 @@ pub fn process_line(
     })
 }
 
-/// A SysLog from the reserved source `"log"` (contract C-05).
+/// A SysLog from the reserved source [`SYSTEM_LOG_SOURCE_ID`] (`"log"`, contract C-05).
 pub fn peer_log(text: &str, priority: LogPriority) -> ProtocolMessage {
     ProtocolMessage::ModuleEvent(EventPackage {
-        id: "log".to_string(),
+        id: SYSTEM_LOG_SOURCE_ID.to_string(),
         event: ModuleEvent::SysLog(SysLogEvent {
             text: text.to_string(),
             raw_err: None,

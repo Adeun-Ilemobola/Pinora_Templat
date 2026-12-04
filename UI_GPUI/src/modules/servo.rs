@@ -1,9 +1,11 @@
-//! Servo module card: reported angle, neutral-center −90°..+90° [`PivotSlider`],
-//! and collapsible min/max pivot limit controls (`SetMinPivot`/`SetMaxPivot`, `ISS-0045`).
+//! Self-contained Servo desktop module: state, protocol event handling, pivot
+//! slider & limit controls, and GPUI card rendering.
+
+use std::any::Any;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -14,14 +16,17 @@ use gpui_kit::{
     },
     div,
 };
-use pinora_protocol::{IncomingCommand, ModuleCommand, ServoCommandPayload};
+use pinora_protocol::{
+    IncomingCommand, ModuleCommand, ModuleEvent, Registration, ServoCommandPayload, ServoEvent,
+};
 
 use crate::components::module_card::{
     module_card, module_command_gate, module_footer_notices, parent_controlled_banner,
     telemetry_panel,
 };
 use crate::components::pivot_slider::{PivotGeometry, PivotSlider, PivotSliderEvent};
-use crate::state::registry::ModuleState;
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 /// Parses a valid servo pivot angle (`-90..=90`).
@@ -32,8 +37,96 @@ pub fn parse_servo_limit(raw: &str) -> Option<i32> {
         .filter(|&v| (-90..=90).contains(&v))
 }
 
+/// Servo hardware state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServoState {
+    pub min_pivot: Option<i32>,
+    pub max_pivot: Option<i32>,
+    pub offset: Option<i32>,
+    /// Reported angle in degrees; `None` until first report.
+    pub angle: Option<i32>,
+}
+
+/// Self-contained Servo desktop module owning its state and lazily retained card view.
+pub struct ServoModule {
+    meta: ModuleMeta,
+    state: ServoState,
+    view: Option<Entity<ServoCard>>,
+}
+
+impl ServoModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: ServoState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &ServoState {
+        &self.state
+    }
+}
+
+impl Module for ServoModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::Servo(ev) = event else {
+            return false;
+        };
+        match ev {
+            ServoEvent::GetAngle { angle } => self.state.angle = Some(*angle),
+            ServoEvent::GetMinPivot { min_pivot } => self.state.min_pivot = Some(*min_pivot),
+            ServoEvent::GetMaxPivot { max_pivot } => self.state.max_pivot = Some(*max_pivot),
+            ServoEvent::GetOffset { angle } => self.state.offset = Some(*angle),
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let initial_angle = self.state.angle.unwrap_or(0);
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| {
+                    ServoCard::new(state.clone(), modules, module_id, initial_angle, window, cx)
+                })
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`ServoModule`].
 pub struct ServoCard {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     slider: Entity<PivotSlider>,
     min_input: Entity<InputState>,
@@ -44,22 +137,20 @@ pub struct ServoCard {
 }
 
 impl ServoCard {
-    pub fn new(
+    fn new(
         state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
         module_id: String,
+        initial_angle: i32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial = match state.read(cx).registry().get(&module_id).map(|e| &e.state) {
-            Some(ModuleState::Servo(sv)) => sv.angle.unwrap_or(0),
-            _ => 0,
-        };
         let slider = cx.new(|cx| {
             PivotSlider::new(
                 format!("servo-slider-{module_id}"),
                 "Set angle",
                 PivotGeometry::new(-90, 90, 0, 1),
-                initial,
+                initial_angle,
                 cx,
             )
         });
@@ -72,30 +163,29 @@ impl ServoCard {
             }
         });
         let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
 
         Self {
             state,
+            modules,
             module_id,
             slider,
             min_input,
             max_input,
             limits_open: false,
             sent: false,
-            _subscriptions: vec![sub_slider, sub_state],
+            _subscriptions: vec![sub_slider, sub_state, sub_modules],
         }
     }
 
     fn send_command(&mut self, payload: ServoCommandPayload, cx: &mut Context<Self>) {
         self.sent = true;
-        let id = self.module_id.clone();
+        let cmd = IncomingCommand {
+            id: self.module_id.clone(),
+            command: ModuleCommand::Servo(payload),
+        };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::Servo(payload),
-                },
-                cx,
-            );
+            s.dispatch(AppCommand::SendDeviceCommand(cmd), cx)
         });
         cx.notify();
     }
@@ -103,20 +193,23 @@ impl ServoCard {
 
 impl Render for ServoCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::Servo(servo) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<ServoModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
+        let servo = module.state();
         let angle = servo.angle;
         let min_pivot = servo.min_pivot;
         let max_pivot = servo.max_pivot;
         let offset = servo.offset;
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
+
+        let s = self.state.read(cx);
         let connected = s.status() == ConnectionStatus::Connected;
         let eligibility = s.command_eligibility();
         let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);

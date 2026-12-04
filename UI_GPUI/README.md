@@ -48,25 +48,30 @@ cargo run --manifest-path UI_GPUI/Cargo.toml --locked
 
 ## Architecture & Data Ownership
 
-`UI_GPUI/` eliminates the legacy TypeScript/Zod/Tauri IPC bridge and drives every view from a single authoritative GPUI entity (`Entity<AppState>`):
+`UI_GPUI/` eliminates the legacy TypeScript/Zod/Tauri IPC bridge and organizes the native Rust desktop app around four clean, decoupled subsystems:
 
 ```text
-USB Serial / Bluetooth SPP / Wi-Fi TCP / MockTransport
-    │  (8 KiB LineFramer + single-pass line_classifier + AuthLink HMAC v2)
-    ▼
-services::session::SessionManager   (generation-tagged lifecycle + background I/O)
-    │  typed SessionEvent channel (16 ms batched drain into GPUI foreground)
-    ▼
-state::AppState                     (single Entity<AppState> source of truth)
- ├── state::registry::ModuleRegistry  (insertion-ordered 9 module families + parent_id LiDAR link)
- ├── state::logs::{LogHistory, ConsoleHistory}  (5,000 bounded protocol entries + 2,000 console lines)
- ├── state::auth::AuthStatus          (can_send_commands + describe_auth)
- └── command_queue: VecDeque<IncomingCommand>   (strictly FIFO outbound dispatch)
+pinora-protocol (../protocol — authoritative wire types + centralized protocol/src/ids.rs)
     │
-    ▼  cx.observe(&app_state)
-app::AppShell (Sidebar + Header + StatusBar + Shortcuts)
- ├── pages::dashboard::DashboardPage  (Transport, ESP32 Stats, Security, 8 Module Families)
- ├── pages::lidar::LidarPage          (181×181 GPU canvas heatmap, ROI, zoom/pan, child servos/VL53L1X)
+    ▼
+services::Service  (central enum-driven communication interface)
+ ├── CommunicationTransport::UsbSerial(SerialTransport)
+ ├── CommunicationTransport::Bluetooth(BluetoothTransport)
+ ├── CommunicationTransport::Wifi(WifiTransport)
+ └── CommunicationTransport::Simulated(Box<MockTransport>)
+    │  typed ConnectionRequest / IncomingCommand / TransportEvent
+    ▼
+state::AppState + state::commands::AppCommand (reactive app state + FIFO command queue)
+ ├── modules::ModuleHandler (Entity<ModuleHandler> — insertion-ordered Vec<Box<dyn Module>>)
+ │    ├── modules::{led, servo, button, imu, rangefinder, remote_receiver, rfid, stepper, lidar}
+ │    └── O(1) lookup by runtime UUID or centralized pinora_protocol::ids::ModuleLookupId
+ ├── state::logs::{LogHistory, ConsoleHistory}  (5,000 bounded protocol entries + 2,000 console lines)
+ └── state::auth::{describe_auth, can_send_commands}
+    │
+    ▼
+app::AppShell (composition root exposing service(), modules(), state(), navigation & themes)
+ ├── pages::dashboard::DashboardPage  (Transport, ESP32 Stats, Security, ModuleHandler cards)
+ ├── pages::lidar::LidarPage          (181×181 GPU canvas heatmap, ROI, Home (0°,0°), child servos)
  ├── pages::logs::LogsPage            (v_virtual_list Protocol Traffic + Device Console + JSON Export)
  └── pages::settings::SettingsPage    (System/Light/Dark + 5 Palettes, Defaults, Paired Devices)
 ```
@@ -75,13 +80,15 @@ app::AppShell (Sidebar + Header + StatusBar + Shortcuts)
 
 | Path | Responsibility |
 |---|---|
-| `src/main.rs` | Native window bootstrap, `AllAssets` registration, `PINORA_SMOKE_EXIT_MS` smoke harness |
-| `src/app/` | `AppShell` (`Sidebar`, header breadcrumb & quick theme controls, `StatusBar`, shortcuts `Ctrl+1..4`, `Ctrl+,`, `Ctrl+B`, `Ctrl+Shift+T`) |
+| `../protocol/src/ids.rs` | Authoritative shared device/protocol lookup IDs (`SYSTEM_COMMAND_ID`, `SYSTEM_LOG_SOURCE_ID`, `lookup::*`, `LidarChildRole`, `ModuleLookupId`, `CommandId`, `EventId`) |
+| `src/main.rs` | Native window bootstrap, `AllAssets` registration, `--simulate` mode, `PINORA_SMOKE_EXIT_MS` smoke harness |
+| `src/app/` | `AppShell` (`Sidebar`, header breadcrumb & quick theme controls, `StatusBar`, shortcuts `Ctrl+1..4`, `Ctrl+,`, `Ctrl+B`, `Ctrl+Shift+T`, direct accessors for `Service` and `ModuleHandler`) |
 | `src/theme/` | Centralized two-axis theme engine: `AppearanceMode::{System, Light, Dark}` × 5 `ColorPalette`s (`PinoraSage` default) applied via `Theme::update` |
 | `src/settings/` | Atomic JSON settings persistence (`%APPDATA%\PinoraStudio\settings.json`) with corrupt-file fallback |
-| `src/services/` | Native transports (`serial_transport`, `bluetooth_ports`, `wifi_transport`, `mock_transport`), `auth_link`, `device_keys` (atomic save + read-only first-run import from `%APPDATA%\com.owner.ui\device-keys.json`), `line_classifier`, `session` |
-| `src/state/` | `Entity<AppState>`, `ModuleRegistry`, `LogHistory` / `ConsoleHistory`, `auth` |
-| `src/components/` | `TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom GPUI `PivotSlider`, `StepperDial`, and all 8 Dashboard module views under `components/modules/` |
+| `src/services/` | Central enum-driven `Service` (`service.rs`), self-contained `BluetoothTransport`, `SerialTransport`, `WifiTransport`, `MockTransport`, `auth_link`, `device_keys` (atomic save + read-only legacy import), `line_classifier`, `bluetooth_ports` |
+| `src/modules/` | `Module` trait (`mod.rs`), `ModuleHandler` (`handler.rs`), and one self-contained file per hardware family (`led.rs`, `servo.rs`, `button.rs`, `imu.rs`, `rangefinder.rs`, `remote_receiver.rs`, `rfid.rs`, `stepper.rs`, `lidar.rs`) |
+| `src/state/` | `Entity<AppState>`, strongly typed `AppCommand` (`commands.rs`), `LogHistory` / `ConsoleHistory` (`logs.rs`), `auth.rs` |
+| `src/components/` | Shared reusable UI cards & controls: `TransportCard`, `Esp32StatsCard`, `DeviceSecurityCard`, `ModuleCard`, custom GPUI `PivotSlider`, `StepperDial` |
 | `src/lidar/` | Pure 181×181 angular geometry (`pivot = 90 - grid`), 40-band cyan→violet HSL color scale, horizontal `RangeRun` compression, fixed-buffer `RangeGrid` (`191 KiB`), and native GPU `canvas` `LidarViewport` |
 | `src/pages/` | `DashboardPage`, `LidarPage`, `LogsPage`, `SettingsPage` |
 | `tests/` | `protocol_compat.rs` (120 golden wire vectors), `session_lifecycle.rs`, `ui_smoke.rs`, `dashboard_and_logs_ui.rs`, `lidar_viz_and_bench.rs`, `integration_hardening.rs` |
@@ -142,12 +149,14 @@ pub enum ColorPalette {
 
 ### 2. Adding a Page & Route
 
-Routes are enumerated in `UI_GPUI/src/app/mod.rs` (`Route`) and composed by `AppShell` (`UI_GPUI/src/app/shell.rs`). Retaining heavy pages as persistent `Entity<Page>` fields inside `AppShell` preserves scroll positions, open drafts, and canvas caches when switching routes:
+Routes are enumerated in `UI_GPUI/src/app/mod.rs` (`Route`) and composed by `AppShell` (`UI_GPUI/src/app/shell.rs`). Retaining heavy pages as persistent `Entity<Page>` fields inside `AppShell` preserves scroll positions, open drafts, and canvas caches when switching routes, while exposing `service()` and `modules()` cleanly:
 
 ```rust
 pub struct AppShell {
     active_route: Route,
     state: Entity<AppState>,
+    service: Arc<Service>,
+    modules: Entity<ModuleHandler>,
     dashboard: Entity<DashboardPage>,
     lidar: Entity<LidarPage>,
     logs: Entity<LogsPage>,
@@ -160,9 +169,9 @@ To add a new page:
 1. Add a variant to `Route` (and optional shortcut action) in `src/app/mod.rs`.
 2. Add the page renderer or `Entity<MyPage>` in `src/pages/<name>.rs` and wire it into `AppShell`'s sidebar menu and active-route match arm in `src/app/shell.rs`.
 
-### 3. Creating a Stateful Component, Subscribing & Dispatching a Device Action
+### 3. Creating a Stateful Module Card & Dispatching a Strongly Typed Command
 
-Keep persistent widget handles (`SliderState`, `InputState`, `FocusHandle`) and `Subscription`s in the component constructor—never recreate them inside `render()`. `UI_GPUI/src/components/modules/led.rs` shows the canonical pattern used across Pinora's module cards:
+Keep persistent widget handles (`SliderState`, `InputState`, `FocusHandle`) and `Subscription`s in the card constructor—never recreate them inside `render()`. `UI_GPUI/src/modules/led.rs` shows the canonical self-contained module pattern:
 
 ```rust
 let sub_slider = cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| match event {
@@ -175,34 +184,36 @@ let sub_slider = cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| match 
         this.dragging = false;
         let level = val.end().round().clamp(0.0, 100.0) as u32;
         this.draft = level;
-        this.send_brightness(level, cx);
+        this.send_command(LedCommandPayload::SetState { state: level }, cx);
     }
 });
 let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
 ```
 
-Dispatching an outbound hardware command updates `Entity<AppState>` through its strictly FIFO `send_command` queue using shared `pinora_protocol` types directly:
+Dispatching an outbound hardware command sends an `AppCommand::SendDeviceCommand` into `Entity<AppState>`'s strictly FIFO queue, which forwards it through the central `Service`:
 
 ```rust
-self.state.update(cx, |s, cx| {
-    s.send_command(
-        IncomingCommand {
-            id,
-            command: ModuleCommand::Led(LedCommandPayload::SetState { state: level }),
-        },
-        cx,
-    );
-});
+let cmd = IncomingCommand {
+    id: self.module_id.clone(),
+    command: ModuleCommand::Led(payload),
+};
+self.state
+    .update(cx, |s, cx| s.dispatch(AppCommand::SendDeviceCommand(cmd), cx));
 ```
 
 ### 4. Adding a New Hardware Module Family
 
 When `pinora-protocol` gains a new `ModuleType`, `ModuleEvent`, and `IncomingCommand`:
 
-1. **State (`src/state/registry.rs`)**: Add a `<New>State` struct and a `ModuleState::<New>(<New>State)` variant, construct it on `Registration`, and update it inside `ModuleRegistry::apply_event`.
-2. **View (`src/components/modules/<name>.rs`)**: Build a stateless renderer (like `button.rs` / `remote_receiver.rs`) or a stateful GPUI view entity (like `led.rs` / `servo.rs`) wrapped in `components::module_card::ModuleCard` and respecting `AppState::can_send_commands()`.
-3. **Dashboard routing (`src/pages/dashboard.rs`)**: Register stateful cards in `StatefulModuleView` / `sync_module_views` and dispatch rendering in `DashboardPage::render`.
-4. **Tests**: Add unit tests in `registry.rs` / `<name>.rs` and extend `MockTransport` (`src/services/mock_transport.rs`) if simulated coverage is desired.
+1. **Create ONE self-contained file (`src/modules/<name>.rs`)**: Define `<Name>State`, `<Name>Module`, implement `crate::modules::Module` (`meta`, `meta_mut`, `handle_event`, `render_card`, `as_any`, `as_any_mut`), and place its GPUI card renderer (stateless or lazily retained `Entity`) in the same file.
+2. **Register in ONE factory line (`src/modules/handler.rs`)**: Add `ModuleType::<Name> => Some(Box::new(<Name>Module::new(reg)))` inside `ModuleHandler::create_module` and export `pub mod <name>;` in `src/modules/mod.rs`.
+3. **Done**: `DashboardPage`, `AppShell`, and `AppState` require **zero edits**—`ModuleHandler` automatically registers, routes events, tracks visibility/availability, and renders the module card.
+
+### 5. Adding a New Communication Transport
+
+1. Create a self-contained transport struct in `src/services/<name>_transport.rs` owning its own I/O loop, state, `send_command`, and clean `Drop` teardown.
+2. Add one variant to `ConnectionRequest`, `CommunicationTransport`, and `Service::connect` in `src/services/service.rs`. Every page and module automatically works over the new transport without knowing its internals.
 
 ---
 

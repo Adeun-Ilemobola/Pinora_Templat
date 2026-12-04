@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use pinora_protocol::auth::{Decision, DeviceSession, KEY_BYTES, Key, NONCE_BYTES};
 use pinora_protocol::framing::{Frame, LineFramer, MAX_LINE_BYTES, encode_line};
+use pinora_protocol::ids::SYSTEM_LOG_SOURCE_ID;
+use pinora_protocol::ids::lookup::{LIDAR, LIDAR_RANGEFINDER, LIDAR_SERVO_X, LIDAR_SERVO_Y};
 use pinora_protocol::{
     Axes, ButtonEvent, EventPackage, ImuEvent, IncomingCommand, LedCommandPayload, LedEvent,
     LidarCommandPayload, LidarEvent, LogPriority, MddeRfid, ModuleCommand, ModuleEvent, ModuleType,
@@ -126,23 +128,23 @@ impl SimBoard {
             reg(sim_ids::LED_1, ModuleType::Led, "led1", ""),
             reg(sim_ids::LED_2, ModuleType::Led, "led2", ""),
             reg(sim_ids::LED_3, ModuleType::Led, "led3", ""),
-            reg(sim_ids::LIDAR, ModuleType::Lidar, "lidar", ""),
+            reg(sim_ids::LIDAR, ModuleType::Lidar, LIDAR, ""),
             reg(
                 sim_ids::LIDAR_SERVO_X,
                 ModuleType::Servo,
-                "servo_x",
+                LIDAR_SERVO_X,
                 sim_ids::LIDAR,
             ),
             reg(
                 sim_ids::LIDAR_SERVO_Y,
                 ModuleType::Servo,
-                "servo_y",
+                LIDAR_SERVO_Y,
                 sim_ids::LIDAR,
             ),
             reg(
                 sim_ids::LIDAR_RANGE,
                 ModuleType::Rangefinder,
-                "rangefinder",
+                LIDAR_RANGEFINDER,
                 sim_ids::LIDAR,
             ),
             reg(sim_ids::SERVO_AUX, ModuleType::Servo, "pan_aux", ""),
@@ -353,7 +355,7 @@ impl SimBoard {
                 }),
             ),
             evt(
-                "log",
+                SYSTEM_LOG_SOURCE_ID,
                 ModuleEvent::SysLog(SysLogEvent {
                     text: "Simulated Pinora ESP32 board ready (offline fixture)".into(),
                     raw_err: None,
@@ -368,7 +370,7 @@ impl SimBoard {
             Ok(cmd) => cmd,
             Err(err) => {
                 return vec![ProtocolMessage::ModuleEvent(EventPackage {
-                    id: "log".into(),
+                    id: SYSTEM_LOG_SOURCE_ID.into(),
                     event: ModuleEvent::SysLog(SysLogEvent {
                         text: format!("Invalid simulated command: {err}"),
                         raw_err: None,
@@ -384,7 +386,7 @@ impl SimBoard {
         {
             Decision::Reply(auth_msg) => vec![ProtocolMessage::Auth(auth_msg)],
             Decision::Reject(reason) => vec![ProtocolMessage::ModuleEvent(EventPackage {
-                id: "log".into(),
+                id: SYSTEM_LOG_SOURCE_ID.into(),
                 event: ModuleEvent::SysLog(SysLogEvent {
                     text: reason,
                     raw_err: None,

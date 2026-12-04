@@ -11,19 +11,22 @@ use pinora_protocol::{
     StepperMotorCommandPayload, SysLogEvent,
 };
 use pinora_studio::init_app;
+use pinora_studio::modules::Module;
+use pinora_studio::modules::led::LedModule;
+use pinora_studio::modules::lidar::LidarModule;
+use pinora_studio::modules::servo::ServoModule;
 use pinora_studio::services::auth_link::DeviceAuthState;
 use pinora_studio::services::device_keys::DeviceKeys;
 use pinora_studio::services::mock_transport::{SIM_DEVICE_ID, sim_ids};
 use pinora_studio::settings::{SettingsStore, TransportKind};
 use pinora_studio::state::logs::{LOG_CAPACITY, LogHistory};
-use pinora_studio::state::registry::ModuleState;
 use pinora_studio::state::{AppState, ConnectionStatus};
 
 fn wait_until(
     cx: &mut TestAppContext,
     entity: &gpui_kit::Entity<AppState>,
     timeout: Duration,
-    cond: impl Fn(&AppState) -> bool,
+    cond: impl Fn(&AppState, &gpui_kit::App) -> bool,
 ) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -31,8 +34,8 @@ fn wait_until(
         let satisfied = cx.update(|cx| {
             entity.update(cx, |state, cx| {
                 state.drain_events(cx);
-                cond(state)
-            })
+            });
+            cond(entity.read(cx), cx)
         });
         if satisfied {
             return true;
@@ -57,10 +60,10 @@ fn simulated_session_round_trips_all_module_families_and_cleans_up_on_disconnect
     });
 
     assert!(
-        wait_until(cx, &state, Duration::from_secs(3), |s| {
+        wait_until(cx, &state, Duration::from_secs(3), |s, cx| {
             s.status() == ConnectionStatus::Connected
                 && s.system_info().is_some()
-                && s.registry().len() == 14
+                && s.modules().read(cx).len() == 14
         }),
         "simulated ESP32 should connect, authenticate, and register all 14 modules"
     );
@@ -79,17 +82,18 @@ fn simulated_session_round_trips_all_module_families_and_cleans_up_on_disconnect
         assert_eq!(s.system_info().unwrap().protocol_version, 2);
 
         // Verify LiDAR parent-child resolution via explicit parent_id
-        let children = s.registry().resolve_lidar_children(sim_ids::LIDAR);
+        let modules = s.modules().read(cx);
+        let children = modules.resolve_lidar_children(sim_ids::LIDAR);
         assert_eq!(
-            children.servo_x.map(|e| e.id.as_str()),
+            children.servo_x.map(|m| m.id()),
             Some(sim_ids::LIDAR_SERVO_X)
         );
         assert_eq!(
-            children.servo_y.map(|e| e.id.as_str()),
+            children.servo_y.map(|m| m.id()),
             Some(sim_ids::LIDAR_SERVO_Y)
         );
         assert_eq!(
-            children.rangefinder.map(|e| e.id.as_str()),
+            children.rangefinder.map(|m| m.id()),
             Some(sim_ids::LIDAR_RANGE)
         );
     });
@@ -166,21 +170,19 @@ fn simulated_session_round_trips_all_module_families_and_cleans_up_on_disconnect
     });
 
     assert!(
-        wait_until(cx, &state, Duration::from_secs(3), |s| {
-            let led_ok = matches!(
-                s.registry().get(sim_ids::LED_1).map(|e| &e.state),
-                Some(ModuleState::Led(l)) if l.brightness == Some(88)
-            );
-            let servo_ok = matches!(
-                s.registry().get(sim_ids::SERVO_AUX).map(|e| &e.state),
-                Some(ModuleState::Servo(sv)) if sv.angle == Some(-35)
-            );
-            let lidar_ok = matches!(
-                s.registry().get(sim_ids::LIDAR).map(|e| &e.state),
-                Some(ModuleState::Lidar(ld))
-                    if ld.scan_state == ScanState::Idol
-                        && ld.points.len() == 25 // 5x5 grid (-20..=20 step 10)
-            );
+        wait_until(cx, &state, Duration::from_secs(3), |s, cx| {
+            let m = s.modules().read(cx);
+            let led_ok = m
+                .get_typed::<LedModule>(sim_ids::LED_1)
+                .is_some_and(|l| l.state().brightness == Some(88));
+            let servo_ok = m
+                .get_typed::<ServoModule>(sim_ids::SERVO_AUX)
+                .is_some_and(|sv| sv.state().angle == Some(-35));
+            let lidar_ok = m
+                .get_typed::<LidarModule>(sim_ids::LIDAR)
+                .is_some_and(|ld| {
+                    ld.state().scan_state == ScanState::Idol && ld.state().points.len() == 25 // 5x5 grid (-20..=20 step 10)
+                });
             led_ok && servo_ok && lidar_ok
         }),
         "all module commands and multi-point LiDAR scan should round-trip into AppState"
@@ -195,7 +197,7 @@ fn simulated_session_round_trips_all_module_families_and_cleans_up_on_disconnect
         let s = state.read(cx);
         assert_eq!(s.status(), ConnectionStatus::Disconnected);
         assert!(s.session_gen() > gen_before);
-        assert!(s.registry().is_empty());
+        assert!(s.modules().read(cx).is_empty());
         assert!(s.system_info().is_none());
         assert!(!s.command_eligibility().allowed);
     });

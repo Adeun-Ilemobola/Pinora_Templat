@@ -3,13 +3,13 @@
 
 use pinora_protocol::framing::{Frame, LineFramer, MAX_LINE_BYTES, encode_line};
 use pinora_protocol::{CommandLine, ModuleType, ProtocolMessage, parse_command_line};
+use pinora_studio::modules::ModuleHandler;
 use pinora_studio::services::auth_link::{AuthLink, DeviceAuthState, LinkKind};
 use pinora_studio::services::device_keys::DeviceKeys;
 use pinora_studio::services::line_classifier::{IncomingLine, classify_line};
 use pinora_studio::settings::TransportKind;
 use pinora_studio::state::auth::{AuthTone, can_send_commands, describe_auth};
 use pinora_studio::state::logs::{LogCategory, LogFilters, LogHistory, describe_message};
-use pinora_studio::state::registry::ModuleRegistry;
 
 const GOLDEN_WIRE_FORMAT: &str = include_str!("../../protocol/tests/golden/wire_format.txt");
 
@@ -30,7 +30,7 @@ fn all_120_protocol_golden_vectors_parse_classify_log_and_route_cleanly() {
     let mut auth_count = 0usize;
 
     let mut logs = LogHistory::default();
-    let mut registry = ModuleRegistry::default();
+    let mut modules = ModuleHandler::new();
 
     for line in lines {
         let (key, json) = line
@@ -67,8 +67,10 @@ fn all_120_protocol_golden_vectors_parse_classify_log_and_route_cleanly() {
                     );
                     logs.push(msg.clone());
                     match msg {
-                        ProtocolMessage::Registration(reg) => registry.register(&reg),
-                        ProtocolMessage::ModuleEvent(pkg) => registry.apply_event(&pkg),
+                        ProtocolMessage::Registration(reg) => modules.register(&reg),
+                        ProtocolMessage::ModuleEvent(pkg) => {
+                            modules.route_event(&pkg);
+                        }
                         ProtocolMessage::System(info) => assert_eq!(info.protocol_version, 2),
                         ProtocolMessage::Auth(_) => panic!("Auth should not appear as Protocol"),
                     }

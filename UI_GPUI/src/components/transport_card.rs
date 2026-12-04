@@ -21,7 +21,9 @@ use gpui_kit::{
 use pinora_protocol::bluetooth_config::{DEVICE_NAME, SERVICE_NAME};
 use pinora_protocol::wifi_config::DESKTOP_PORT;
 
+use crate::services::ConnectionRequest;
 use crate::settings::{AppSettings, SUPPORTED_BAUD_RATES, TransportKind};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 /// Validates a user-entered TCP listener port string (`1..=65535`).
@@ -218,48 +220,53 @@ impl TransportCard {
                 | ConnectionStatus::Connecting
         );
         if active_or_listening {
-            self.state.update(cx, |s, cx| s.disconnect(cx));
+            self.state
+                .update(cx, |s, cx| s.dispatch(AppCommand::Disconnect, cx));
             return;
         }
 
-        match selected_mode {
+        let request = match selected_mode {
             TransportKind::Serial => {
-                let port = self
+                let port_name = self
                     .serial_select
                     .read(cx)
                     .selected_value()
                     .map(|v| v.to_string())
                     .unwrap_or_default();
-                let baud = self
+                let baud_rate = self
                     .baud_select
                     .read(cx)
                     .selected_value()
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(115_200);
-                self.state
-                    .update(cx, |s, cx| s.connect_serial(port, baud, cx));
+                Some(ConnectionRequest::Serial {
+                    port_name,
+                    baud_rate,
+                })
             }
             TransportKind::Bluetooth => {
-                let port = self
+                let port_name = self
                     .bt_select
                     .read(cx)
                     .selected_value()
                     .map(|v| v.to_string())
                     .unwrap_or_default();
-                self.state.update(cx, |s, cx| s.connect_bluetooth(port, cx));
+                Some(ConnectionRequest::Bluetooth { port_name })
             }
             TransportKind::Wifi => {
                 let port_raw = self.wifi_port_input.read(cx).value().to_string();
                 let bind_raw = self.wifi_bind_input.read(cx).value().to_string();
-                if let Some(port) = parse_wifi_port(&port_raw) {
-                    let bind = (!bind_raw.trim().is_empty()).then_some(bind_raw);
-                    self.state
-                        .update(cx, |s, cx| s.start_wifi_listener(port, bind, cx));
-                }
+                parse_wifi_port(&port_raw).map(|port| ConnectionRequest::Wifi {
+                    port,
+                    bind: (!bind_raw.trim().is_empty()).then_some(bind_raw),
+                })
             }
-            TransportKind::Simulated => {
-                self.state.update(cx, |s, cx| s.connect_simulated(cx));
-            }
+            TransportKind::Simulated => Some(ConnectionRequest::Simulated),
+        };
+
+        if let Some(request) = request {
+            self.state
+                .update(cx, |s, cx| s.dispatch(AppCommand::Connect(request), cx));
         }
     }
 }

@@ -1,8 +1,11 @@
-//! IMU module card: mode badge, device-scaled 3-axis Acceleration & Gyroscope
-//! tiles, and collapsible raw integer sensor counts.
+//! Self-contained IMU desktop module: 3-axis acceleration/gyroscope & mode state,
+//! protocol event handling, and GPUI card rendering with collapsible raw counts.
+
+use std::any::Any;
 
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, StyledExt as _,
@@ -13,36 +16,119 @@ use gpui_kit::{
     },
     div, px,
 };
-use pinora_protocol::{Axes, MpuDeviceMode, RawAxes};
+use pinora_protocol::{Axes, ImuEvent, ModuleEvent, MpuDeviceMode, RawAxes, Registration};
 
 use crate::components::module_card::{module_card, parent_controlled_banner};
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
 use crate::state::AppState;
-use crate::state::registry::ModuleState;
 
+/// IMU telemetry state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImuState {
+    pub gyro: Option<(RawAxes, Axes)>,
+    pub accel: Option<(RawAxes, Axes)>,
+    pub mode: Option<MpuDeviceMode>,
+}
+
+/// Self-contained IMU desktop module owning its state and lazily retained card view.
+pub struct ImuModule {
+    meta: ModuleMeta,
+    state: ImuState,
+    view: Option<Entity<ImuCard>>,
+}
+
+impl ImuModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: ImuState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &ImuState {
+        &self.state
+    }
+}
+
+impl Module for ImuModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::Imu(ev) = event else {
+            return false;
+        };
+        match ev {
+            ImuEvent::Gyro { raw_axes, axes } => self.state.gyro = Some((*raw_axes, *axes)),
+            ImuEvent::Accel { raw_axes, axes } => self.state.accel = Some((*raw_axes, *axes)),
+            ImuEvent::Mode { mode } => self.state.mode = Some(*mode),
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| ImuCard::new(state.clone(), modules, module_id, cx))
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`ImuModule`].
 pub struct ImuCard {
-    state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     raw_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ImuCard {
-    pub fn new(state: Entity<AppState>, module_id: String, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
+    fn new(
+        state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
+        module_id: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
         Self {
-            state,
+            modules,
             module_id,
             raw_open: false,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub_state, sub_modules],
         }
     }
 }
 
-fn render_axis_row(
-    title: &'static str,
-    axes: Option<Axes>,
-    cx: &gpui_kit::App,
-) -> impl IntoElement {
+fn render_axis_row(title: &'static str, axes: Option<Axes>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let values = [
         ("X", axes.map(|a| format!("{:.3}", a.x))),
@@ -102,11 +188,7 @@ fn render_axis_row(
         )
 }
 
-fn render_raw_line(
-    title: &'static str,
-    raw: Option<RawAxes>,
-    cx: &gpui_kit::App,
-) -> impl IntoElement {
+fn render_raw_line(title: &'static str, raw: Option<RawAxes>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let text = match raw {
         Some(r) => format!("X {}  ·  Y {}  ·  Z {}", r.x, r.y, r.z),
@@ -131,16 +213,17 @@ fn render_raw_line(
 
 impl Render for ImuCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::Imu(imu) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<ImuModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
+        let imu = module.state();
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
         let mode = imu.mode;
         let accel = imu.accel;
         let gyro = imu.gyro;

@@ -19,6 +19,7 @@ use std::{
 
 use crate::core::transport::drop_stats::{DropCounters, Stage};
 
+use pinora_protocol::ids::SYSTEM_LOG_SOURCE_ID;
 use pinora_protocol::{
     EventPackage, LogPriority, ModuleEvent, ProtocolMessage, SysLogEvent, SystemInfo,
 };
@@ -85,7 +86,7 @@ impl TransportEmitter {
     }
     pub fn log(&self, message: String, priority: LogPriority, raw_err: Option<String>) {
         self.try_emit(ProtocolMessage::ModuleEvent(EventPackage {
-            id: "log".to_string(),
+            id: SYSTEM_LOG_SOURCE_ID.to_string(),
             event: ModuleEvent::SysLog(SysLogEvent {
                 text: message,
                 priority,

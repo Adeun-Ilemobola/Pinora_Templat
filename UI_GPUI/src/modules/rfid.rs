@@ -1,10 +1,11 @@
-//! RFID module card: Read/Write mode badge & buttons, last scanned tag UID +
-//! read payload, last write result (`Good`/`Bad` + info), and validated decimal
-//! byte payload (`0..=255`) writer.
+//! Self-contained RFID desktop module: tag/mode/write-result state, protocol
+//! event handling, validated byte writer, and GPUI card rendering.
+
+use std::any::Any;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, Icon, StyledExt as _,
@@ -16,13 +17,17 @@ use gpui_kit::{
     },
     div, px,
 };
-use pinora_protocol::{IncomingCommand, MddeRfid, ModuleCommand, RfidCommand, WriteState};
+use pinora_protocol::{
+    IncomingCommand, MddeRfid, ModuleCommand, ModuleEvent, Registration, RfidCommand, RfidEvent,
+    WriteState,
+};
 
 use crate::components::module_card::{
     module_card, module_command_gate, module_footer_notices, parent_controlled_banner,
     telemetry_panel,
 };
-use crate::state::registry::ModuleState;
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 /// Parses space- or comma-separated decimal bytes (`0..=255`).
@@ -47,8 +52,99 @@ pub fn parse_rfid_bytes(raw: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// RFID reader/writer state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RfidState {
+    pub card_uid: Option<String>,
+    pub card_data: Option<String>,
+    pub mode: Option<MddeRfid>,
+    pub write_state: Option<(WriteState, String)>,
+}
+
+/// Self-contained RFID desktop module owning its state and lazily retained card view.
+pub struct RfidModule {
+    meta: ModuleMeta,
+    state: RfidState,
+    view: Option<Entity<RfidCard>>,
+}
+
+impl RfidModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: RfidState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &RfidState {
+        &self.state
+    }
+}
+
+impl Module for RfidModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::Rfid(ev) = event else {
+            return false;
+        };
+        match ev {
+            RfidEvent::GetCard {
+                card_uid,
+                card_data,
+            } => {
+                self.state.card_uid = Some(card_uid.clone());
+                self.state.card_data = Some(card_data.clone());
+            }
+            RfidEvent::GetMode { mode } => self.state.mode = Some(*mode),
+            RfidEvent::GetWriteState { state, info } => {
+                self.state.write_state = Some((*state, info.clone()));
+            }
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| RfidCard::new(state.clone(), modules, module_id, window, cx))
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`RfidModule`].
 pub struct RfidCard {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     payload_input: Entity<InputState>,
     sent: bool,
@@ -56,34 +152,34 @@ pub struct RfidCard {
 }
 
 impl RfidCard {
-    pub fn new(
+    fn new(
         state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
         module_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let payload_input = cx.new(|cx| InputState::new(window, cx).placeholder("04 162 60 145"));
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
         Self {
             state,
+            modules,
             module_id,
             payload_input,
             sent: false,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub_state, sub_modules],
         }
     }
 
     fn send(&mut self, payload: RfidCommand, cx: &mut Context<Self>) {
         self.sent = true;
-        let id = self.module_id.clone();
+        let cmd = IncomingCommand {
+            id: self.module_id.clone(),
+            command: ModuleCommand::Rfid(payload),
+        };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::Rfid(payload),
-                },
-                cx,
-            );
+            s.dispatch(AppCommand::SendDeviceCommand(cmd), cx)
         });
         cx.notify();
     }
@@ -91,25 +187,27 @@ impl RfidCard {
 
 impl Render for RfidCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::Rfid(rfid) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<RfidModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
-        let connected = s.status() == ConnectionStatus::Connected;
-        let eligibility = s.command_eligibility();
-        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
-        let cmd_err = s.command_error().map(str::to_string);
-
+        let rfid = module.state();
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
         let card_uid = rfid.card_uid.clone();
         let card_data = rfid.card_data.clone();
         let mode = rfid.mode;
         let write_state = rfid.write_state.clone();
+
+        let s = self.state.read(cx);
+        let connected = s.status() == ConnectionStatus::Connected;
+        let eligibility = s.command_eligibility();
+        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
+        let cmd_err = s.command_error().map(str::to_string);
 
         let raw_payload = self.payload_input.read(cx).value().to_string();
         let parsed_payload = parse_rfid_bytes(&raw_payload);

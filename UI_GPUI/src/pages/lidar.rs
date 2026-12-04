@@ -26,8 +26,9 @@ use pinora_protocol::{IncomingCommand, LidarCommandPayload, ModuleCommand, Point
 use crate::components::pivot_slider::{PivotGeometry, PivotSlider, PivotSliderEvent};
 use crate::lidar::geometry::{Roi, normalize_roi, valid_roi, valid_scan_step};
 use crate::lidar::viewport::{LidarViewport, LidarViewportEvent, LidarViewportProps};
+use crate::modules::{Module, ModuleHandler};
 use crate::pages::page_header;
-use crate::state::registry::ModuleState;
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 fn parse_i32_strict(raw: &str) -> Option<i32> {
@@ -44,6 +45,7 @@ fn scan_state_label(state: ScanState) -> &'static str {
 
 pub struct LidarPage {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     viewport: Entity<LidarViewport>,
     servo_x_slider: Entity<PivotSlider>,
     servo_y_slider: Entity<PivotSlider>,
@@ -89,8 +91,10 @@ impl LidarPage {
         let max_y_input = cx.new(|cx| InputState::new(window, cx).default_value("30"));
         let step_input = cx.new(|cx| InputState::new(window, cx).default_value("5"));
 
+        let modules = state.read(cx).modules().clone();
         let mut subs = Vec::new();
         subs.push(cx.observe(&state, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&modules, |_, _, cx| cx.notify()));
 
         for input in [&min_x_input, &min_y_input, &max_x_input, &max_y_input] {
             subs.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
@@ -158,6 +162,7 @@ impl LidarPage {
 
         Self {
             state,
+            modules,
             viewport,
             servo_x_slider,
             servo_y_slider,
@@ -204,14 +209,23 @@ impl LidarPage {
             return;
         };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
+            s.dispatch(
+                AppCommand::SendDeviceCommand(IncomingCommand {
                     id: lidar_id,
                     command: ModuleCommand::Lidar(payload),
-                },
+                }),
                 cx,
             );
         });
+    }
+
+    fn home_sensors(&self, cx: &mut Context<Self>) {
+        self.send_lidar(
+            LidarCommandPayload::MovePos {
+                p: Point { x: 0, y: 0 },
+            },
+            cx,
+        );
     }
 }
 
@@ -230,81 +244,104 @@ impl Render for LidarPage {
         let cmd_error = s.command_error().map(str::to_string);
 
         // 1. Locate LiDAR and resolve its child modules via parent_id first (with lookup fallback).
-        let Some(lidar_entry) = s.registry().first_lidar().cloned() else {
-            self.active_lidar_id = None;
-            self.servo_x_id = None;
-            self.servo_y_id = None;
-            return v_flex()
-                .w_full()
-                .gap_6()
-                .child(page_header(
-                    "Spatial workspace",
-                    "LiDAR",
-                    "Scan coverage, inspect range samples, and configure the region of interest.",
-                    None,
-                    cx,
-                ))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_center()
-                        .p_10()
-                        .gap_3()
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.group_box)
-                        .child(
-                            div()
-                                .p_3()
-                                .rounded_full()
-                                .bg(theme.secondary)
-                                .child(
-                                    Icon::new(IconName::Radar)
-                                        .size(px(22.0))
-                                        .text_color(theme.muted_foreground),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_base()
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .child("Ready for a new perspective"),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(500.0))
-                                .text_center()
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child("No LiDAR has registered. Connect to a device with LiDAR enabled (or Simulated ESP32 Mode) to open the 181×181 scan workspace."),
-                        ),
-                )
-                .into_any_element();
-        };
+        let (lidar_id, lidar_name, lidar_state, sx_info, sy_info, rf_info) = {
+            let modules = self.modules.read(cx);
+            let Some(lidar) = modules.first_lidar() else {
+                self.active_lidar_id = None;
+                self.servo_x_id = None;
+                self.servo_y_id = None;
+                return v_flex()
+                    .w_full()
+                    .gap_6()
+                    .child(page_header(
+                        "Spatial workspace",
+                        "LiDAR",
+                        "Scan coverage, inspect range samples, and configure the region of interest.",
+                        None,
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_center()
+                            .p_10()
+                            .gap_3()
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.group_box)
+                            .child(
+                                div()
+                                    .p_3()
+                                    .rounded_full()
+                                    .bg(theme.secondary)
+                                    .child(
+                                        Icon::new(IconName::Radar)
+                                            .size(px(22.0))
+                                            .text_color(theme.muted_foreground),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_semibold()
+                                    .text_color(theme.foreground)
+                                    .child("Ready for a new perspective"),
+                            )
+                            .child(
+                                div()
+                                    .max_w(px(500.0))
+                                    .text_center()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child("No LiDAR has registered. Connect to a device with LiDAR enabled (or Simulated ESP32 Mode) to open the 181×181 scan workspace."),
+                            ),
+                    )
+                    .into_any_element();
+            };
 
-        let ModuleState::Lidar(lidar_state) = lidar_entry.state.clone() else {
-            return div().into_any_element();
+            let children = modules.resolve_lidar_children(lidar.id());
+            (
+                lidar.id().to_string(),
+                lidar.display_name().to_string(),
+                lidar.state().clone(),
+                children.servo_x.map(|m| {
+                    (
+                        m.id().to_string(),
+                        m.display_name().to_string(),
+                        m.state().angle,
+                    )
+                }),
+                children.servo_y.map(|m| {
+                    (
+                        m.id().to_string(),
+                        m.display_name().to_string(),
+                        m.state().angle,
+                    )
+                }),
+                children
+                    .rangefinder
+                    .map(|m| (m.state().is_ranging, m.state().range_mm)),
+            )
         };
-        let children = s.registry().resolve_lidar_children(&lidar_entry.id);
-        let servo_x = children.servo_x.cloned();
-        let servo_y = children.servo_y.cloned();
-        let rangefinder = children.rangefinder.cloned();
 
         // 2. PartialLidarNotice if any expected child is missing (`ISS-0007` & `ISS-0045`).
         let mut missing = Vec::new();
-        if servo_x.is_none() {
+        if sx_info.is_none() {
             missing.push("servo_x (Servo)");
         }
-        if servo_y.is_none() {
+        if sy_info.is_none() {
             missing.push("servo_y (Servo)");
         }
-        if rangefinder.is_none() {
+        if rf_info.is_none() {
             missing.push("rangefinder (Rangefinder)");
         }
-        let (Some(servo_x), Some(servo_y), Some(rangefinder)) = (servo_x, servo_y, rangefinder)
+        let (
+            Some((servo_x_id, servo_x_name, sx_angle)),
+            Some((servo_y_id, servo_y_name, sy_angle)),
+            Some((rf_ranging, rf_mm)),
+        ) = (sx_info, sy_info, rf_info)
         else {
             return v_flex()
                 .w_full()
@@ -350,8 +387,7 @@ impl Render for LidarPage {
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
                                 .child(format!(
-                                    "LiDAR ({}) is registered, but expected child modules are missing: {}. Reconnect or trigger rediscovery so all children register.",
-                                    lidar_entry.display_name(),
+                                    "LiDAR ({lidar_name}) is registered, but expected child modules are missing: {}. Reconnect or trigger rediscovery so all children register.",
                                     missing.join(", ")
                                 )),
                         ),
@@ -359,9 +395,9 @@ impl Render for LidarPage {
                 .into_any_element();
         };
 
-        self.active_lidar_id = Some(lidar_entry.id.clone());
-        self.servo_x_id = Some(servo_x.id.clone());
-        self.servo_y_id = Some(servo_y.id.clone());
+        self.active_lidar_id = Some(lidar_id);
+        self.servo_x_id = Some(servo_x_id);
+        self.servo_y_id = Some(servo_y_id);
 
         let reported_roi = normalize_roi(&lidar_state.roi_min, &lidar_state.roi_max);
         if !self.roi_dirty && self.last_reported_roi.as_ref() != Some(&reported_roi) {
@@ -398,14 +434,6 @@ impl Render for LidarPage {
             );
         });
 
-        let sx_angle = match &servo_x.state {
-            ModuleState::Servo(sv) => sv.angle,
-            _ => None,
-        };
-        let sy_angle = match &servo_y.state {
-            ModuleState::Servo(sv) => sv.angle,
-            _ => None,
-        };
         self.servo_x_slider.update(cx, |sl, cx| {
             sl.set_disabled(disabled || scanning, cx);
             if let Some(a) = sx_angle {
@@ -419,10 +447,6 @@ impl Render for LidarPage {
             }
         });
 
-        let (rf_ranging, rf_mm) = match &rangefinder.state {
-            ModuleState::Rangefinder(r) => (r.is_ranging, r.range_mm),
-            _ => (None, None),
-        };
         let rf_summary = format!(
             "Sensor: {} · Last reading: {}",
             match rf_ranging {
@@ -443,15 +467,12 @@ impl Render for LidarPage {
         } else if is_simulated {
             Tag::info()
                 .outline()
-                .child(format!("Simulated · {}", lidar_entry.display_name()))
+                .child(format!("Simulated · {lidar_name}"))
                 .into_any_element()
         } else {
             Tag::success()
                 .outline()
-                .child(format!(
-                    "Live ({transport_label}) · {}",
-                    lidar_entry.display_name()
-                ))
+                .child(format!("Live ({transport_label}) · {lidar_name}"))
                 .into_any_element()
         };
 
@@ -764,6 +785,17 @@ impl Render for LidarPage {
                                             ),
                                     )
                                     .child(
+                                        Button::new("lidar-home-sensors")
+                                            .outline()
+                                            .w_full()
+                                            .icon(IconName::House)
+                                            .label("Home sensors (0°, 0°)")
+                                            .disabled(disabled || scanning)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.home_sensors(cx);
+                                            })),
+                                    )
+                                    .child(
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
@@ -805,11 +837,7 @@ impl Render for LidarPage {
                                     .text_xs()
                                     .font_family(theme.mono_font_family.clone())
                                     .text_color(theme.muted_foreground)
-                                    .child(format!(
-                                        "{} / {}",
-                                        servo_x.display_name(),
-                                        servo_y.display_name()
-                                    )),
+                                    .child(format!("{servo_x_name} / {servo_y_name}")),
                             ),
                     )
                     .child(

@@ -1,16 +1,22 @@
-//! Hardware transport, authentication, discovery, and session services.
+//! Hardware transport, authentication, discovery, and central communication [`Service`].
 //!
-//! All blocking I/O runs on dedicated worker threads and delivers typed
-//! [`TransportEvent`]s over a channel so the GPUI foreground thread never blocks.
+//! All blocking I/O runs on dedicated worker threads inside self-contained transport
+//! implementations (`SerialTransport`, `BluetoothTransport`, `WifiTransport`,
+//! `MockTransport`), orchestrated by [`Service`] and delivering typed
+//! [`TransportEvent`]s so the GPUI foreground thread never blocks.
 
 pub mod auth_link;
 pub mod bluetooth_ports;
+pub mod bluetooth_transport;
 pub mod device_keys;
 pub mod line_classifier;
 pub mod mock_transport;
 pub mod serial_transport;
+pub mod service;
 pub mod session;
 pub mod wifi_transport;
+
+pub use service::{ConnectOutcome, ConnectionRequest, SecurityCommand, Service, ServiceError};
 
 use pinora_protocol::ProtocolMessage;
 

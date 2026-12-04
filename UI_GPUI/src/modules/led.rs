@@ -1,9 +1,11 @@
-//! LED module card: reported brightness `%`, On/Off/Unknown badge, commit-on-release
-//! 0–100 slider (`SliderEvent::Release`), and Toggle command button.
+//! Self-contained LED desktop module: state, protocol event handling, command
+//! dispatch, and GPUI card rendering.
+
+use std::any::Any;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -15,17 +17,109 @@ use gpui_kit::{
     },
     div,
 };
-use pinora_protocol::{IncomingCommand, LedCommandPayload, ModuleCommand};
+use pinora_protocol::{
+    IncomingCommand, LedCommandPayload, LedEvent, ModuleCommand, ModuleEvent, Registration,
+};
 
 use crate::components::module_card::{
     module_card, module_command_gate, module_footer_notices, parent_controlled_banner,
     telemetry_panel,
 };
-use crate::state::registry::ModuleState;
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
+/// LED hardware telemetry state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LedState {
+    /// Reported brightness (`0..=100`); `None` until the device reports it.
+    pub brightness: Option<u32>,
+}
+
+/// Self-contained LED desktop module owning its state and lazily retained card view.
+pub struct LedModule {
+    meta: ModuleMeta,
+    state: LedState,
+    view: Option<Entity<LedCard>>,
+}
+
+impl LedModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: LedState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &LedState {
+        &self.state
+    }
+}
+
+impl Module for LedModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::Led(ev) = event else {
+            return false;
+        };
+        match ev {
+            LedEvent::Brightness { level } => self.state.brightness = Some(*level),
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let initial_brightness = self.state.brightness.unwrap_or(0);
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| {
+                    LedCard::new(
+                        state.clone(),
+                        modules,
+                        module_id,
+                        initial_brightness,
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`LedModule`].
 pub struct LedCard {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     slider: Entity<SliderState>,
     draft: u32,
@@ -35,22 +129,20 @@ pub struct LedCard {
 }
 
 impl LedCard {
-    pub fn new(
+    fn new(
         state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
         module_id: String,
+        initial_brightness: u32,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial = match state.read(cx).registry().get(&module_id).map(|e| &e.state) {
-            Some(ModuleState::Led(led)) => led.brightness.unwrap_or(0),
-            _ => 0,
-        };
         let slider = cx.new(|_| {
             SliderState::new()
                 .min(0.0)
                 .max(100.0)
                 .step(1.0)
-                .default_value(initial as f32)
+                .default_value(initial_brightness as f32)
         });
 
         let sub_slider = cx.subscribe(&slider, |this, _, event: &SliderEvent, cx| match event {
@@ -63,48 +155,32 @@ impl LedCard {
                 this.dragging = false;
                 let level = val.end().round().clamp(0.0, 100.0) as u32;
                 this.draft = level;
-                this.send_brightness(level, cx);
+                this.send_command(LedCommandPayload::SetState { state: level }, cx);
             }
         });
         let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
 
         Self {
             state,
+            modules,
             module_id,
             slider,
-            draft: initial,
+            draft: initial_brightness,
             dragging: false,
             sent: false,
-            _subscriptions: vec![sub_slider, sub_state],
+            _subscriptions: vec![sub_slider, sub_state, sub_modules],
         }
     }
 
-    fn send_brightness(&mut self, level: u32, cx: &mut Context<Self>) {
+    fn send_command(&mut self, payload: LedCommandPayload, cx: &mut Context<Self>) {
         self.sent = true;
-        let id = self.module_id.clone();
+        let cmd = IncomingCommand {
+            id: self.module_id.clone(),
+            command: ModuleCommand::Led(payload),
+        };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::Led(LedCommandPayload::SetState { state: level }),
-                },
-                cx,
-            );
-        });
-        cx.notify();
-    }
-
-    fn send_toggle(&mut self, cx: &mut Context<Self>) {
-        self.sent = true;
-        let id = self.module_id.clone();
-        self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::Led(LedCommandPayload::Toggle {}),
-                },
-                cx,
-            );
+            s.dispatch(AppCommand::SendDeviceCommand(cmd), cx)
         });
         cx.notify();
     }
@@ -112,17 +188,19 @@ impl LedCard {
 
 impl Render for LedCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::Led(led) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<LedModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
-        let reported = led.brightness;
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
+        let reported = module.state().brightness;
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
+
+        let s = self.state.read(cx);
         let connected = s.status() == ConnectionStatus::Connected;
         let eligibility = s.command_eligibility();
         let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
@@ -214,7 +292,9 @@ impl Render for LedCard {
                     .w_full()
                     .label("Toggle LED")
                     .disabled(disabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.send_toggle(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send_command(LedCommandPayload::Toggle {}, cx);
+                    })),
             )
             .child(module_footer_notices(
                 connected,

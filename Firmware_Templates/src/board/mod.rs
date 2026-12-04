@@ -29,6 +29,7 @@ use crate::core::transport::emitter::TransportEmitter;
 use crate::modules::actuators::led::LedModule;
 use crate::modules::composite::lidar::Lidar;
 use embedded_hal_bus::i2c::RcDevice;
+use pinora_protocol::ids::lookup::LIDAR;
 
 fn add_led<'d, P, C>(
     modules: &mut ModuleRegistry<'d>,
@@ -88,12 +89,7 @@ where
     let i2c_bus = shared.borrow().i2c_bus.clone();
     let pwm = HardwareContext::create_shared_pwm(i2c_bus.clone())?;
     let rangefinder_i2c = RangefinderI2c::new(RcDevice::new(i2c_bus));
-    let lidar = Lidar::new(
-        pwm,
-        "lidar".to_string(),
-        rangefinder_i2c,
-        sync_sender.clone(),
-    )?;
+    let lidar = Lidar::new(pwm, LIDAR.to_string(), rangefinder_i2c, sync_sender.clone())?;
     let lidar_id = lidar.id().to_owned();
     modules.insert(lidar_id, Box::new(lidar));
 

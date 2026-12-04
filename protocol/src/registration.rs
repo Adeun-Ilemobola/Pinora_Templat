@@ -10,7 +10,8 @@ use crate::{auth::AuthMessage, global_definitions::ModuleType, module_event::Eve
 pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Reserved command id for [`crate::SystemCommand`]s (contract C-05).
-pub const SYSTEM_COMMAND_ID: &str = "SSI";
+/// Canonical definition lives in [`crate::ids::SYSTEM_COMMAND_ID`].
+pub use crate::ids::SYSTEM_COMMAND_ID;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Registration {
     pub id: String,
@@ -19,6 +20,18 @@ pub struct Registration {
     #[serde(alias = "lookup_id")]
     pub lool_up_id: String,
     pub parent_id: String,
+}
+
+impl Registration {
+    /// Returns the module's lookup identifier (wrapping the C-01 wire field `lool_up_id`).
+    pub fn lookup_id(&self) -> &str {
+        &self.lool_up_id
+    }
+
+    /// Returns `true` if this module belongs to a parent composite module.
+    pub fn has_parent(&self) -> bool {
+        !self.parent_id.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

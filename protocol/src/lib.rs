@@ -24,6 +24,7 @@ pub mod bluetooth_config;
 pub mod command;
 pub mod framing;
 pub mod global_definitions;
+pub mod ids;
 pub mod module;
 pub mod module_event;
 pub mod registration;
@@ -35,6 +36,9 @@ pub mod wifi_config {
 pub use auth::{AuthMessage, CommandLine, SignedCommand, parse_command_line};
 pub use command::*;
 pub use global_definitions::*;
+pub use ids::{
+    CommandId, EventId, LidarChildRole, ModuleLookupId, SYSTEM_COMMAND_ID, SYSTEM_LOG_SOURCE_ID,
+};
 pub use module::*;
 pub use module_event::*;
 pub use registration::*;

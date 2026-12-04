@@ -9,14 +9,17 @@ use gpui_kit::{
     AppContext as _, Bounds, Entity, Point as GpuiPoint, Size, TestAppContext, WindowBounds,
     WindowOptions, base::Root, px,
 };
-use pinora_protocol::{LidarEvent, RangPoint, ScanState};
+use pinora_protocol::{
+    IncomingCommand, LidarCommandPayload, LidarEvent, ModuleCommand, Point, RangPoint, ScanState,
+};
 use pinora_studio::app::{AppShell, Route};
 use pinora_studio::init_app;
 use pinora_studio::lidar::geometry::{GRID_CELL_COUNT, RangeGrid};
+use pinora_studio::modules::lidar::{LidarModule, LidarState};
+use pinora_studio::modules::servo::ServoModule;
 use pinora_studio::services::device_keys::DeviceKeys;
 use pinora_studio::services::mock_transport::sim_ids;
 use pinora_studio::settings::SettingsStore;
-use pinora_studio::state::registry::{LidarState, ModuleState};
 use pinora_studio::state::{AppState, ConnectionStatus};
 
 fn wait_for(
@@ -24,17 +27,17 @@ fn wait_for(
     handle: gpui_kit::WindowHandle<Root>,
     state: &Entity<AppState>,
     timeout: Duration,
-    cond: impl Fn(&AppState) -> bool,
+    cond: impl Fn(&AppState, &gpui_kit::App) -> bool,
 ) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         cx.run_until_parked();
         let met = cx
             .update_window(handle.into(), |_, window, cx| {
-                let satisfied = state.update(cx, |s, cx| {
+                state.update(cx, |s, cx| {
                     s.drain_events(cx);
-                    cond(s)
                 });
+                let satisfied = cond(state.read(cx), cx);
                 window.render_frame(cx);
                 satisfied
             })
@@ -80,8 +83,9 @@ fn lidar_workspace_executes_scan_zoom_and_roi_controls_end_to_end(cx: &mut TestA
         state.update(cx, |s, cx| s.connect_simulated(cx));
     });
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-            s.status() == ConnectionStatus::Connected && s.registry().first_lidar().is_some()
+        wait_for(cx, handle, &state, Duration::from_secs(3), |s, cx| {
+            s.status() == ConnectionStatus::Connected
+                && s.modules().read(cx).first_lidar().is_some()
         }),
         "Simulated ESP32 should register LiDAR and child servos/rangefinder"
     );
@@ -104,12 +108,13 @@ fn lidar_workspace_executes_scan_zoom_and_roi_controls_end_to_end(cx: &mut TestA
 
     // Default simulated ROI is (-45,-30)..(45,30) with step 5 -> 19 * 13 = 247 points across 3 chunks!
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-            matches!(
-                s.registry().get(sim_ids::LIDAR).map(|e| &e.state),
-                Some(ModuleState::Lidar(ld))
-                    if ld.scan_state == ScanState::Idol && ld.points.len() == 247
-            )
+        wait_for(cx, handle, &state, Duration::from_secs(3), |s, cx| {
+            s.modules()
+                .read(cx)
+                .get_typed::<LidarModule>(sim_ids::LIDAR)
+                .is_some_and(|ld| {
+                    ld.state().scan_state == ScanState::Idol && ld.state().points.len() == 247
+                })
         }),
         "LiDAR Start Scan should send Roi -> SetStep -> StartScan and ingest all 247 serpentine samples"
     );
@@ -122,13 +127,59 @@ fn lidar_workspace_executes_scan_zoom_and_roi_controls_end_to_end(cx: &mut TestA
     .expect("click stop scan");
 
     assert!(
-        wait_for(cx, handle, &state, Duration::from_secs(2), |s| {
-            matches!(
-                s.registry().get(sim_ids::LIDAR).map(|e| &e.state),
-                Some(ModuleState::Lidar(ld)) if ld.scan_state == ScanState::StopScan
-            )
+        wait_for(cx, handle, &state, Duration::from_secs(2), |s, cx| {
+            s.modules()
+                .read(cx)
+                .get_typed::<LidarModule>(sim_ids::LIDAR)
+                .is_some_and(|ld| ld.state().scan_state == ScanState::StopScan)
         }),
         "Stop scan should update LiDAR scan_state to StopScan"
+    );
+
+    // Move motors off-center, then click the Home sensors (0°, 0°) button and verify both servos return to 0°
+    cx.update(|cx| {
+        state.update(cx, |s, cx| {
+            s.send_command(
+                IncomingCommand {
+                    id: sim_ids::LIDAR.into(),
+                    command: ModuleCommand::Lidar(LidarCommandPayload::MovePos {
+                        p: Point { x: 35, y: -25 },
+                    }),
+                },
+                cx,
+            );
+        });
+    });
+    assert!(
+        wait_for(cx, handle, &state, Duration::from_secs(2), |s, cx| {
+            let m = s.modules().read(cx);
+            m.get_typed::<ServoModule>(sim_ids::LIDAR_SERVO_X)
+                .is_some_and(|sv| sv.state().angle == Some(35))
+                && m.get_typed::<ServoModule>(sim_ids::LIDAR_SERVO_Y)
+                    .is_some_and(|sv| sv.state().angle == Some(-25))
+        }),
+        "LiDAR servos should move to off-center test position before homing"
+    );
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("lidar-home-sensors", cx);
+    })
+    .expect("click home sensors");
+
+    assert!(
+        wait_for(cx, handle, &state, Duration::from_secs(2), |s, cx| {
+            let m = s.modules().read(cx);
+            m.get_typed::<ServoModule>(sim_ids::LIDAR_SERVO_X)
+                .is_some_and(|sv| sv.state().angle == Some(0))
+                && m.get_typed::<ServoModule>(sim_ids::LIDAR_SERVO_Y)
+                    .is_some_and(|sv| sv.state().angle == Some(0))
+                && m.get_typed::<LidarModule>(sim_ids::LIDAR)
+                    .is_some_and(|ld| {
+                        ld.state().target_reported && ld.state().target == Point { x: 0, y: 0 }
+                    })
+        }),
+        "Home sensors button should return both X and Y LiDAR servos and target to (0, 0)"
     );
 }
 

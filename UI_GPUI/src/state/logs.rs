@@ -222,82 +222,51 @@ pub fn describe_message(message: &ProtocolMessage) -> LogSummary {
 }
 
 fn describe_module_event(event: &ModuleEvent) -> (&'static str, &'static str) {
-    match event {
-        ModuleEvent::Led(ev) => (
-            "Led",
-            match ev {
-                LedEvent::Brightness { .. } => "Brightness",
-            },
-        ),
-        ModuleEvent::Servo(ev) => (
-            "Servo",
-            match ev {
-                ServoEvent::GetAngle { .. } => "GetAngle",
-                ServoEvent::GetMinPivot { .. } => "GetMinPivot",
-                ServoEvent::GetMaxPivot { .. } => "GetMaxPivot",
-                ServoEvent::GetOffset { .. } => "GetOffset",
-            },
-        ),
-        ModuleEvent::Lidar(ev) => (
-            "Lidar",
-            match ev {
-                LidarEvent::Roi { .. } => "Roi",
-                LidarEvent::PointMap { .. } => "PointMap",
-                LidarEvent::Target { .. } => "Target",
-                LidarEvent::ScanState { .. } => "ScanState",
-            },
-        ),
-        ModuleEvent::Button(ev) => (
-            "Button",
-            match ev {
-                ButtonEvent::Ckick {} => "Ckick",
-            },
-        ),
-        ModuleEvent::Rangefinder(ev) => (
-            "Rangefinder",
-            match ev {
-                RangefinderEvent::Range { .. } => "Range",
-                RangefinderEvent::RangingState { .. } => "RangingState",
-                RangefinderEvent::TimingBudget { .. } => "TimingBudget",
-                RangefinderEvent::DistanceMode { .. } => "DistanceMode",
-                RangefinderEvent::InvalidMeasurement { .. } => "InvalidMeasurement",
-            },
-        ),
-        ModuleEvent::StepperMotor(ev) => (
-            "StepperMotor",
-            match ev {
-                StepperMotorEvent::GetAngle { .. } => "GetAngle",
-                StepperMotorEvent::GetPivotMin { .. } => "GetPivotMin",
-                StepperMotorEvent::GetPivotMax { .. } => "GetPivotMax",
-                StepperMotorEvent::GetMode { .. } => "GetMode",
-                StepperMotorEvent::GetOrigin { .. } => "GetOrigin",
-                StepperMotorEvent::GetPivotPoint { .. } => "GetPivotPoint",
-            },
-        ),
-        ModuleEvent::Imu(ev) => (
-            "Imu",
-            match ev {
-                ImuEvent::Gyro { .. } => "Gyro",
-                ImuEvent::Accel { .. } => "Accel",
-                ImuEvent::Mode { .. } => "Mode",
-            },
-        ),
-        ModuleEvent::Rfid(ev) => (
-            "Rfid",
-            match ev {
-                RfidEvent::GetCard { .. } => "GetCard",
-                RfidEvent::GetMode { .. } => "GetMode",
-                RfidEvent::GetWriteState { .. } => "GetWriteState",
-            },
-        ),
-        ModuleEvent::RemoteReceiver(ev) => (
-            "RemoteReceiver",
-            match ev {
-                RemoteButtonEvent::Click { .. } => "Click",
-            },
-        ),
-        ModuleEvent::SysLog(_) => ("SysLog", "SysLog"),
-    }
+    let family = event.event_id().label();
+    let variant = match event {
+        ModuleEvent::Led(LedEvent::Brightness { .. }) => "Brightness",
+        ModuleEvent::Servo(ev) => match ev {
+            ServoEvent::GetAngle { .. } => "GetAngle",
+            ServoEvent::GetMinPivot { .. } => "GetMinPivot",
+            ServoEvent::GetMaxPivot { .. } => "GetMaxPivot",
+            ServoEvent::GetOffset { .. } => "GetOffset",
+        },
+        ModuleEvent::Lidar(ev) => match ev {
+            LidarEvent::Roi { .. } => "Roi",
+            LidarEvent::PointMap { .. } => "PointMap",
+            LidarEvent::Target { .. } => "Target",
+            LidarEvent::ScanState { .. } => "ScanState",
+        },
+        ModuleEvent::Button(ButtonEvent::Ckick {}) => "Ckick",
+        ModuleEvent::Rangefinder(ev) => match ev {
+            RangefinderEvent::Range { .. } => "Range",
+            RangefinderEvent::RangingState { .. } => "RangingState",
+            RangefinderEvent::TimingBudget { .. } => "TimingBudget",
+            RangefinderEvent::DistanceMode { .. } => "DistanceMode",
+            RangefinderEvent::InvalidMeasurement { .. } => "InvalidMeasurement",
+        },
+        ModuleEvent::StepperMotor(ev) => match ev {
+            StepperMotorEvent::GetAngle { .. } => "GetAngle",
+            StepperMotorEvent::GetPivotMin { .. } => "GetPivotMin",
+            StepperMotorEvent::GetPivotMax { .. } => "GetPivotMax",
+            StepperMotorEvent::GetMode { .. } => "GetMode",
+            StepperMotorEvent::GetOrigin { .. } => "GetOrigin",
+            StepperMotorEvent::GetPivotPoint { .. } => "GetPivotPoint",
+        },
+        ModuleEvent::Imu(ev) => match ev {
+            ImuEvent::Gyro { .. } => "Gyro",
+            ImuEvent::Accel { .. } => "Accel",
+            ImuEvent::Mode { .. } => "Mode",
+        },
+        ModuleEvent::Rfid(ev) => match ev {
+            RfidEvent::GetCard { .. } => "GetCard",
+            RfidEvent::GetMode { .. } => "GetMode",
+            RfidEvent::GetWriteState { .. } => "GetWriteState",
+        },
+        ModuleEvent::RemoteReceiver(RemoteButtonEvent::Click { .. }) => "Click",
+        ModuleEvent::SysLog(_) => "SysLog",
+    };
+    (family, variant)
 }
 
 /// Bounded ring buffer of received protocol messages.

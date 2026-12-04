@@ -15,10 +15,10 @@ use gpui_kit::{
 use pinora_protocol::{ModuleType, ProtocolMessage, Registration, ScanState};
 use pinora_studio::app::{AppShell, Route};
 use pinora_studio::init_app;
+use pinora_studio::modules::lidar::LidarModule;
 use pinora_studio::services::device_keys::DeviceKeys;
 use pinora_studio::services::mock_transport::sim_ids;
 use pinora_studio::settings::SettingsStore;
-use pinora_studio::state::registry::ModuleState;
 use pinora_studio::state::{AppState, ConnectionStatus};
 use pinora_studio::theme::{AppearanceMode, ColorPalette, PinoraThemeState};
 
@@ -27,17 +27,17 @@ fn wait_for(
     handle: gpui_kit::WindowHandle<Root>,
     state: &Entity<AppState>,
     timeout: Duration,
-    cond: impl Fn(&AppState) -> bool,
+    cond: impl Fn(&AppState, &gpui_kit::App) -> bool,
 ) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         cx.run_until_parked();
         let met = cx
             .update_window(handle.into(), |_, window, cx| {
-                let satisfied = state.update(cx, |s, cx| {
+                state.update(cx, |s, cx| {
                     s.drain_events(cx);
-                    cond(s)
                 });
+                let satisfied = cond(state.read(cx), cx);
                 window.render_frame(cx);
                 satisfied
             })
@@ -80,9 +80,16 @@ fn disconnect_mid_scan_recovers_cleanly_and_partial_lidar_shows_notice(cx: &mut 
 
     // 1. Connect simulated board, open LiDAR, trigger scan, disconnect immediately
     cx.update(|cx| state.update(cx, |s, cx| s.connect_simulated(cx)));
-    assert!(wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-        s.status() == ConnectionStatus::Connected && s.registry().first_lidar().is_some()
-    }));
+    assert!(wait_for(
+        cx,
+        handle,
+        &state,
+        Duration::from_secs(3),
+        |s, cx| {
+            s.status() == ConnectionStatus::Connected
+                && s.modules().read(cx).first_lidar().is_some()
+        }
+    ));
 
     cx.update_window(handle.into(), |_, window, cx| {
         window.click("0-0-2", cx);
@@ -92,7 +99,7 @@ fn disconnect_mid_scan_recovers_cleanly_and_partial_lidar_shows_notice(cx: &mut 
         state.update(cx, |s, cx| s.disconnect(cx));
         window.render_frame(cx);
         assert_eq!(state.read(cx).status(), ConnectionStatus::Disconnected);
-        assert!(state.read(cx).registry().is_empty());
+        assert!(state.read(cx).modules().read(cx).is_empty());
     })
     .expect("disconnect mid-scan");
 
@@ -121,13 +128,19 @@ fn disconnect_mid_scan_recovers_cleanly_and_partial_lidar_shows_notice(cx: &mut 
 
     // 3. Reconnect full simulated board and verify scan succeeds after recovery
     cx.update(|cx| state.update(cx, |s, cx| s.connect_simulated(cx)));
-    assert!(wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-        s.status() == ConnectionStatus::Connected
-            && matches!(
-                s.registry().get(sim_ids::LIDAR).map(|e| &e.state),
-                Some(ModuleState::Lidar(ld)) if ld.scan_state == ScanState::Idol
-            )
-    }));
+    assert!(wait_for(
+        cx,
+        handle,
+        &state,
+        Duration::from_secs(3),
+        |s, cx| {
+            s.status() == ConnectionStatus::Connected
+                && s.modules()
+                    .read(cx)
+                    .get_typed::<LidarModule>(sim_ids::LIDAR)
+                    .is_some_and(|ld| ld.state().scan_state == ScanState::Idol)
+        }
+    ));
 }
 
 #[gpui_kit::test]
@@ -162,9 +175,13 @@ fn keyboard_shortcuts_and_responsive_viewports_work_across_all_routes_and_themes
 
     // Connect simulated device so all routes render rich live content
     cx.update(|cx| state.update(cx, |s, cx| s.connect_simulated(cx)));
-    assert!(wait_for(cx, handle, &state, Duration::from_secs(3), |s| {
-        s.status() == ConnectionStatus::Connected && s.registry().len() == 14
-    }));
+    assert!(wait_for(
+        cx,
+        handle,
+        &state,
+        Duration::from_secs(3),
+        |s, cx| { s.status() == ConnectionStatus::Connected && s.modules().read(cx).len() == 14 }
+    ));
 
     // Verify real global keyboard shortcuts on focused AppShell
     cx.update_window(handle.into(), |_, window, cx| {

@@ -2,10 +2,22 @@
 //!
 //! Built directly on `gpui-kit` and the shared `pinora-protocol` crate without
 //! WebView or IPC serialization layers.
+//!
+//! Architecture overview:
+//! - [`services::Service`] — central enum-driven communication interface
+//!   (`Serial`, `Bluetooth`, `Wifi`, `Simulated`).
+//! - [`modules::ModuleHandler`] & [`modules::Module`] — self-contained desktop
+//!   hardware module implementations (state, protocol event handling, command
+//!   dispatch, and GPUI card rendering).
+//! - [`state::AppState`] & [`state::commands::AppCommand`] — authoritative
+//!   reactive application state and strongly typed command dispatch.
+//! - [`app::AppShell`] — root desktop composition layer coordinating navigation,
+//!   themes, `Service`, and `ModuleHandler`.
 
 pub mod app;
 pub mod components;
 pub mod lidar;
+pub mod modules;
 pub mod pages;
 pub mod services;
 pub mod settings;

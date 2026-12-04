@@ -1,10 +1,12 @@
-//! Stepper Motor module card: interactive multi-turn [`StepperDial`], reported
-//! total angle & revolutions, target angle input, `Move to 0°` + `Move to origin`
-//! (`MoveToOrigin`, `ISS-0045`), and collapsible pivot & motion mode settings.
+//! Self-contained Stepper Motor desktop module: multi-turn state, protocol event
+//! handling, interactive [`StepperDial`], `Move to 0°` + `Move to origin`, and
+//! pivot/motion settings card rendering.
+
+use std::any::Any;
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled,
+    Subscription, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -17,14 +19,16 @@ use gpui_kit::{
     div, px,
 };
 use pinora_protocol::{
-    IncomingCommand, ModuleCommand, PivotPoint, StepperMotorCommandPayload, StepperStateType,
+    IncomingCommand, ModuleCommand, ModuleEvent, PivotPoint, Registration,
+    StepperMotorCommandPayload, StepperMotorEvent, StepperStateType,
 };
 
 use crate::components::module_card::{
     module_card, module_command_gate, module_footer_notices, parent_controlled_banner,
 };
 use crate::components::stepper_dial::{StepperDial, StepperDialEvent};
-use crate::state::registry::ModuleState;
+use crate::modules::{Module, ModuleHandler, ModuleMeta};
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
 /// Parses a finite floating-point stepper angle (degrees).
@@ -51,8 +55,109 @@ fn mode_label(mode: StepperStateType) -> &'static str {
     }
 }
 
+/// Stepper motor telemetry state reported by the ESP32.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StepperState {
+    /// Reported `(angle_deg, step_count)`.
+    pub angle: Option<(f32, f32)>,
+    pub pivot_min: Option<f32>,
+    pub pivot_max: Option<f32>,
+    pub mode: Option<StepperStateType>,
+    pub origin_reported: bool,
+    pub origin: Option<f32>,
+    pub pivot_point: Option<PivotPoint>,
+}
+
+/// Self-contained Stepper Motor desktop module owning its state and retained card view.
+pub struct StepperModule {
+    meta: ModuleMeta,
+    state: StepperState,
+    view: Option<Entity<StepperCard>>,
+}
+
+impl StepperModule {
+    pub fn new(reg: &Registration) -> Self {
+        Self {
+            meta: ModuleMeta::from_registration(reg),
+            state: StepperState::default(),
+            view: None,
+        }
+    }
+
+    pub fn state(&self) -> &StepperState {
+        &self.state
+    }
+}
+
+impl Module for StepperModule {
+    fn meta(&self) -> &ModuleMeta {
+        &self.meta
+    }
+
+    fn meta_mut(&mut self) -> &mut ModuleMeta {
+        &mut self.meta
+    }
+
+    fn on_disconnect(&mut self) {
+        self.view = None;
+    }
+
+    fn handle_event(&mut self, event: &ModuleEvent) -> bool {
+        let ModuleEvent::StepperMotor(ev) = event else {
+            return false;
+        };
+        match ev {
+            StepperMotorEvent::GetAngle { angle, step } => {
+                self.state.angle = Some((*angle, *step));
+            }
+            StepperMotorEvent::GetPivotMin { pivot_min } => {
+                self.state.pivot_min = Some(*pivot_min);
+            }
+            StepperMotorEvent::GetPivotMax { pivot_max } => {
+                self.state.pivot_max = Some(*pivot_max);
+            }
+            StepperMotorEvent::GetMode { mode } => self.state.mode = Some(*mode),
+            StepperMotorEvent::GetOrigin { origin } => {
+                self.state.origin_reported = true;
+                self.state.origin = *origin;
+            }
+            StepperMotorEvent::GetPivotPoint { pivot_point } => {
+                self.state.pivot_point = Some(*pivot_point);
+            }
+        }
+        true
+    }
+
+    fn render_card(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let module_id = self.meta.id.clone();
+        let view = self
+            .view
+            .get_or_insert_with(|| {
+                let modules = state.read(cx).modules().clone();
+                cx.new(|cx| StepperCard::new(state.clone(), modules, module_id, window, cx))
+            })
+            .clone();
+        Some(view.into_any_element())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// Stateful GPUI card view for a single [`StepperModule`].
 pub struct StepperCard {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     module_id: String,
     dial: Entity<StepperDial>,
     target_input: Entity<InputState>,
@@ -65,8 +170,9 @@ pub struct StepperCard {
 }
 
 impl StepperCard {
-    pub fn new(
+    fn new(
         state: Entity<AppState>,
+        modules: Entity<ModuleHandler>,
         module_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -93,9 +199,11 @@ impl StepperCard {
             },
         );
         let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
 
         Self {
             state,
+            modules,
             module_id,
             dial,
             target_input,
@@ -104,21 +212,18 @@ impl StepperCard {
             draft_mode: StepperStateType::Idle,
             settings_open: false,
             sent: false,
-            _subscriptions: vec![sub_dial, sub_state],
+            _subscriptions: vec![sub_dial, sub_state, sub_modules],
         }
     }
 
     fn send(&mut self, payload: StepperMotorCommandPayload, cx: &mut Context<Self>) {
         self.sent = true;
-        let id = self.module_id.clone();
+        let cmd = IncomingCommand {
+            id: self.module_id.clone(),
+            command: ModuleCommand::StepperMotor(payload),
+        };
         self.state.update(cx, |s, cx| {
-            s.send_command(
-                IncomingCommand {
-                    id,
-                    command: ModuleCommand::StepperMotor(payload),
-                },
-                cx,
-            );
+            s.dispatch(AppCommand::SendDeviceCommand(cmd), cx)
         });
         cx.notify();
     }
@@ -126,21 +231,17 @@ impl StepperCard {
 
 impl Render for StepperCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.state.read(cx);
-        let Some(entry) = s.registry().get(&self.module_id) else {
-            return div().into_any_element();
-        };
-        let ModuleState::StepperMotor(stepper) = &entry.state else {
+        let Some(module) = self
+            .modules
+            .read(cx)
+            .get_typed::<StepperModule>(&self.module_id)
+        else {
             return div().into_any_element();
         };
 
-        let lookup = entry.lookup_id.clone();
-        let has_parent = entry.has_parent();
-        let connected = s.status() == ConnectionStatus::Connected;
-        let eligibility = s.command_eligibility();
-        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
-        let cmd_err = s.command_error().map(str::to_string);
-
+        let stepper = module.state();
+        let lookup = module.lookup_id().as_str().to_string();
+        let has_parent = module.has_parent();
         let reported_angle = stepper.angle.map(|(a, _)| a);
         let reported_steps = stepper.angle.map(|(_, st)| st);
         let reported_mode = stepper.mode;
@@ -149,6 +250,12 @@ impl Render for StepperCard {
         let origin_reported = stepper.origin_reported;
         let origin = stepper.origin;
         let pivot_point = stepper.pivot_point;
+
+        let s = self.state.read(cx);
+        let connected = s.status() == ConnectionStatus::Connected;
+        let eligibility = s.command_eligibility();
+        let (disabled, blocked_reason) = module_command_gate(has_parent, connected, &eligibility);
+        let cmd_err = s.command_error().map(str::to_string);
 
         let target_draft = parse_finite_angle(&self.target_input.read(cx).value());
         let min_draft = parse_finite_angle(&self.pivot_min_input.read(cx).value());
@@ -265,7 +372,11 @@ impl Render for StepperCard {
                             .w_full()
                             .gap_2()
                             .items_center()
-                            .child(div().flex_1().child(Input::new(&self.target_input).disabled(disabled)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.target_input).disabled(disabled)),
+                            )
                             .child(
                                 Button::new(format!("stepper-move-{}", self.module_id))
                                     .primary()

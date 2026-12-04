@@ -1,7 +1,10 @@
 //! Dashboard page: Transport connection card, ESP32 Statistics card, Device
-//! Security card, and top-level hardware module cards for all 8 Dashboard families.
+//! Security card, and modular hardware module grid rendered through [`ModuleHandler`].
+//!
+//! Notice that `DashboardPage` has zero knowledge of concrete hardware module types
+//! (LED, Servo, Stepper, etc.): every module owns its own state, event handling, and
+//! card rendering via [`crate::modules::Module`].
 
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -11,146 +14,79 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, tag::Tag, v_flex},
     div, px,
 };
-use pinora_protocol::ModuleType;
 
-use crate::components::modules::{
-    button::render_button_card, imu::ImuCard, led::LedCard, rangefinder::RangefinderCard,
-    remote_receiver::render_remote_receiver_card, rfid::RfidCard, servo::ServoCard,
-    stepper::StepperCard,
-};
 use crate::components::security_card::{SecurityCardCallbacks, render_device_security_card};
 use crate::components::stats_card::render_esp32_stats_card;
 use crate::components::transport_card::TransportCard;
+use crate::modules::ModuleHandler;
 use crate::pages::page_header;
-use crate::state::registry::ModuleState;
+use crate::services::SecurityCommand;
+use crate::state::commands::AppCommand;
 use crate::state::{AppState, ConnectionStatus};
 
-enum StatefulModuleView {
-    Led(Entity<LedCard>),
-    Servo(Entity<ServoCard>),
-    Imu(Entity<ImuCard>),
-    Rangefinder(Entity<RangefinderCard>),
-    Rfid(Entity<RfidCard>),
-    Stepper(Entity<StepperCard>),
-}
-
-/// Persistent Dashboard page view holding retained transport & per-module child views.
+/// Persistent Dashboard page view coordinating Transport, Telemetry, Security,
+/// and the modular hardware module grid.
 pub struct DashboardPage {
     state: Entity<AppState>,
+    modules: Entity<ModuleHandler>,
     transport_card: Entity<TransportCard>,
-    module_views: HashMap<String, StatefulModuleView>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DashboardPage {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let modules = state.read(cx).modules().clone();
         let transport_card = cx.new(|cx| TransportCard::new(state.clone(), window, cx));
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_state = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub_modules = cx.observe(&modules, |_, _, cx| cx.notify());
         Self {
             state,
+            modules,
             transport_card,
-            module_views: HashMap::new(),
-            _subscriptions: vec![sub],
-        }
-    }
-
-    /// Synchronizes cached stateful module card entities with registered top-level
-    /// modules so retained widgets (`SliderState`, `InputState`, `PivotSlider`,
-    /// `StepperDial`) survive across renders and drop cleanly on disconnect.
-    fn sync_module_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets: Vec<(String, ModuleType)> = self
-            .state
-            .read(cx)
-            .registry()
-            .entries()
-            .iter()
-            .filter(|e| !e.has_parent() && e.module_type != ModuleType::Lidar)
-            .map(|e| (e.id.clone(), e.module_type.clone()))
-            .collect();
-
-        let live_ids: HashSet<&str> = targets.iter().map(|(id, _)| id.as_str()).collect();
-        self.module_views
-            .retain(|id, _| live_ids.contains(id.as_str()));
-
-        for (id, kind) in targets {
-            let needs_insert = match self.module_views.get(&id) {
-                None => true,
-                Some(existing) => !matches!(
-                    (existing, &kind),
-                    (StatefulModuleView::Led(_), ModuleType::Led)
-                        | (StatefulModuleView::Servo(_), ModuleType::Servo)
-                        | (StatefulModuleView::Imu(_), ModuleType::Imu)
-                        | (StatefulModuleView::Rangefinder(_), ModuleType::Rangefinder)
-                        | (StatefulModuleView::Rfid(_), ModuleType::Rfid)
-                        | (StatefulModuleView::Stepper(_), ModuleType::StepperMotor)
-                ),
-            };
-            if !needs_insert {
-                continue;
-            }
-            let view = match kind {
-                ModuleType::Led => {
-                    Some(StatefulModuleView::Led(cx.new(|cx| {
-                        LedCard::new(self.state.clone(), id.clone(), window, cx)
-                    })))
-                }
-                ModuleType::Servo => {
-                    Some(StatefulModuleView::Servo(cx.new(|cx| {
-                        ServoCard::new(self.state.clone(), id.clone(), window, cx)
-                    })))
-                }
-                ModuleType::Imu => Some(StatefulModuleView::Imu(
-                    cx.new(|cx| ImuCard::new(self.state.clone(), id.clone(), cx)),
-                )),
-                ModuleType::Rangefinder => {
-                    Some(StatefulModuleView::Rangefinder(cx.new(|cx| {
-                        RangefinderCard::new(self.state.clone(), id.clone(), window, cx)
-                    })))
-                }
-                ModuleType::Rfid => {
-                    Some(StatefulModuleView::Rfid(cx.new(|cx| {
-                        RfidCard::new(self.state.clone(), id.clone(), window, cx)
-                    })))
-                }
-                ModuleType::StepperMotor => {
-                    Some(StatefulModuleView::Stepper(cx.new(|cx| {
-                        StepperCard::new(self.state.clone(), id.clone(), window, cx)
-                    })))
-                }
-                _ => None,
-            };
-            if let Some(v) = view {
-                self.module_views.insert(id, v);
-            }
+            _subscriptions: vec![sub_state, sub_modules],
         }
     }
 }
 
 impl Render for DashboardPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_module_views(window, cx);
+        let (
+            status,
+            connected,
+            is_simulated,
+            active_transport,
+            active_target,
+            system_info,
+            auth_summary,
+            paired_devices,
+            cmd_error,
+        ) = {
+            let s = self.state.read(cx);
+            (
+                s.status(),
+                s.status() == ConnectionStatus::Connected,
+                s.is_simulated(),
+                s.active_transport(),
+                s.active_target().map(str::to_string),
+                s.system_info().cloned(),
+                s.auth_summary(),
+                s.paired_devices().to_vec(),
+                s.command_error().map(str::to_string),
+            )
+        };
+
+        let (duplicate_lookups, has_lidar) = {
+            let m = self.modules.read(cx);
+            (m.duplicate_lookups().to_vec(), m.first_lidar().is_some())
+        };
+
+        // Render every visible top-level module via the shared Module trait.
+        let module_cards = self.modules.update(cx, |handler, cx| {
+            handler.render_dashboard_modules(&self.state, window, cx)
+        });
+        let module_card_count = module_cards.len();
 
         let theme = cx.theme();
-        let s = self.state.read(cx);
-        let status = s.status();
-        let connected = status == ConnectionStatus::Connected;
-        let is_simulated = s.is_simulated();
-        let active_transport = s.active_transport();
-        let system_info = s.system_info().cloned();
-        let duplicate_lookups = s.registry().duplicate_lookups().to_vec();
-        let auth_summary = s.auth_summary();
-        let paired_devices = s.paired_devices().to_vec();
-        let cmd_error = s.command_error().map(str::to_string);
-
-        let top_level_entries: Vec<_> = s
-            .registry()
-            .entries()
-            .iter()
-            .filter(|e| !e.has_parent() && e.module_type != ModuleType::Lidar)
-            .cloned()
-            .collect();
-        let has_lidar = s.registry().first_lidar().is_some();
-
         let header_badge: AnyElement = match status {
             ConnectionStatus::Connected if is_simulated => Tag::info()
                 .outline()
@@ -160,14 +96,14 @@ impl Render for DashboardPage {
                 .outline()
                 .child(format!(
                     "Connected · {}",
-                    s.active_target().unwrap_or("ESP32")
+                    active_target.as_deref().unwrap_or("ESP32")
                 ))
                 .into_any_element(),
             ConnectionStatus::Listening => Tag::warning()
                 .outline()
                 .child(format!(
                     "Listening · {}",
-                    s.active_target().unwrap_or("Wi-Fi")
+                    active_target.as_deref().unwrap_or("Wi-Fi")
                 ))
                 .into_any_element(),
             ConnectionStatus::Connecting => Tag::warning()
@@ -197,20 +133,29 @@ impl Render for DashboardPage {
                 cmd_error.as_deref(),
                 SecurityCardCallbacks {
                     on_pair: Rc::new(move |_, cx| {
-                        state_for_pair.update(cx, |st, cx| st.pair_device(cx));
+                        state_for_pair.update(cx, |st, cx| {
+                            st.dispatch(AppCommand::Security(SecurityCommand::ProvisionKey), cx);
+                        });
                     }),
                     on_clear_key: Rc::new(move |_, cx| {
-                        state_for_clear.update(cx, |st, cx| st.clear_device_key(cx));
+                        state_for_clear.update(cx, |st, cx| {
+                            st.dispatch(AppCommand::Security(SecurityCommand::ClearKey), cx);
+                        });
                     }),
-                    on_forget_device: Rc::new(move |id, _, cx| {
-                        state_for_forget.update(cx, |st, cx| st.forget_device_key(id, cx));
+                    on_forget_device: Rc::new(move |device_id, _, cx| {
+                        state_for_forget.update(cx, |st, cx| {
+                            st.dispatch(
+                                AppCommand::Security(SecurityCommand::ForgetDevice { device_id }),
+                                cx,
+                            );
+                        });
                     }),
                 },
                 cx,
             )
         });
 
-        let modules_body: AnyElement = if top_level_entries.is_empty() {
+        let modules_body: AnyElement = if module_cards.is_empty() {
             let (title, description) = if !connected {
                 (
                     "Your workspace starts here",
@@ -267,25 +212,11 @@ impl Render for DashboardPage {
                 .flex_wrap()
                 .items_start()
                 .gap_4()
-                .children(top_level_entries.iter().filter_map(|entry| {
-                    let element: Option<AnyElement> = match &entry.state {
-                        ModuleState::Button(btn) => {
-                            Some(render_button_card(entry, btn, cx).into_any_element())
-                        }
-                        ModuleState::RemoteReceiver(rem) => {
-                            Some(render_remote_receiver_card(entry, rem, cx).into_any_element())
-                        }
-                        _ => self.module_views.get(&entry.id).map(|view| match view {
-                            StatefulModuleView::Led(e) => e.clone().into_any_element(),
-                            StatefulModuleView::Servo(e) => e.clone().into_any_element(),
-                            StatefulModuleView::Imu(e) => e.clone().into_any_element(),
-                            StatefulModuleView::Rangefinder(e) => e.clone().into_any_element(),
-                            StatefulModuleView::Rfid(e) => e.clone().into_any_element(),
-                            StatefulModuleView::Stepper(e) => e.clone().into_any_element(),
-                        }),
-                    };
-                    element.map(|el| div().flex_1().min_w(px(330.0)).max_w(px(520.0)).child(el))
-                }))
+                .children(
+                    module_cards
+                        .into_iter()
+                        .map(|el| div().flex_1().min_w(px(330.0)).max_w(px(520.0)).child(el)),
+                )
                 .into_any_element()
         };
 
@@ -338,7 +269,7 @@ impl Render for DashboardPage {
                                     .child(
                                         Tag::secondary()
                                             .outline()
-                                            .child(format!("{}", top_level_entries.len())),
+                                            .child(format!("{module_card_count}")),
                                     ),
                             )
                             .children(has_lidar.then(|| {
