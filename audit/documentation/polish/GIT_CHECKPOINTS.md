@@ -27,6 +27,9 @@ Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and u
 | 4 | 8fc1143ec6d577869794f30a6b3dd044e57f234a | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
 | 5 source | 36e951a2ac81c235a83ebd0984bd1cf6f860597e | GitHub push succeeded and git ls-remote matched. RC.2 uses the archive of this commit. |
 | 5 RC.2 delivery | cecd452635870b52d15b68f1209e31e89abbd7c3 | GitHub push succeeded and git ls-remote matched. Includes the firmware-host test-only lint fix. |
-| 5 RC.3 source | dd3b97e0220c2059eff41b3f61bf0895f84f74c4 | Includes the compact navigation repair and regression. The final native candidate is built from its archive. |
+| 5 RC.3 source | dd3b97e0220c2059eff41b3f61bf0895f84f74c4 | Pushed in the verified RC.3 delivery. The compact navigation repair and regression are in this archived build source. |
+| 5 RC.3 delivery | 89eb5934ede3b4ef116b0f68d74591571dd2298c | GitHub push succeeded and git ls-remote returned the exact SHA on the migration ref. |
 
 [GitHub Actions run 25](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47270137272) passed all three jobs on the RC.2 delivery checkpoint. It verified native GPUI, legacy Tauri, and the protocol/firmware-host suite and strict Clippy after the test-only correction.
+
+[GitHub Actions run 26](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47271740972) passed all three jobs on the RC.3 delivery checkpoint. The committed protected trees, all seven initial file fingerprints, and all five manifest entries for each of RC.1, RC.2 and RC.3 verified.
