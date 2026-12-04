@@ -28,3 +28,4 @@ ISS-0047 is verified for the host and mocked orchestration paths. The root justf
 - ISS-0055 closes the USB-versus-SPP classification gap at both discovery and the USB open boundary. The committed-source suite exercises synthetic USB, Bluetooth and unclassified COM records. Physical validation remains under ISS-0046.
 - ISS-0047 received a final test-runner correction. The workflow mock returns process exit 0 after all expected success and failure cases pass, and an unexpected assertion still fails the process.
 - ISS-0056 removed a redundant Copy clone in the host authentication test fixture. Strict firmware-host Clippy and eight focused auth-gate tests verified the correction.
+- ISS-0057 removes the expanded connection card from compact navigation. The existing headless navigation regression verifies collapse and re-expansion. The global status bar continues to carry connection details.

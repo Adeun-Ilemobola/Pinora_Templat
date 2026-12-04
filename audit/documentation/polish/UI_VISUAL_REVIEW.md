@@ -18,3 +18,7 @@ The locally built Windows app ran with in-memory simulation. Checked the Dashboa
 Headless GPUI separately simulated actual resize callbacks at 800×600, 1280×800, and 1440×900 logical pixels for every route and all 15 appearance/palette combinations. It checked title control bounds and the square map. Minimum-size checks also simulated 125% and 150% scale with expanded and compact navigation. The palette regression keyboard-focuses Canopy Moss and activates it with Space. The live screenshots use the Windows default window geometry and system scaling.
 
 Across the five palettes in both resolved modes, measured sRGB text token pairs for the background, cards, selection, and sidebar had a minimum ratio of 4.75:1. The ring against background or card surfaces reached a minimum of 3.63:1. These measurements cover the sampled semantic token pairs.
+
+## Phase 5 candidate recheck
+
+RC.2 reproduced a clipped connection card at the bottom of the compact icon rail. The final RC.3 Windows check used the same default geometry (about 1283×852 captured pixels) with Pinora Sage and System resolved to Dark. Collapsing cleared the card from the icon rail and kept the connected, authenticated simulation text in the bottom status bar. The LiDAR icon opened the map, which rendered a completed 247-sample simulated scan. Expanding restored the full connection card. The repeat used the actual release executable. The 125% and 150% checks above used headless platform scaling.

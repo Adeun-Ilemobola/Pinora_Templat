@@ -40,3 +40,5 @@
 - Hosted CI found a redundant Copy clone in the firmware-host test. Removed the call, retained the strict gate, and verified all eight affected assertions. See ISS-0056.
 - Verified all 64 native tests again in release. The final production build initialized Direct3D 11.1 and exited 0 under the 1,400 ms simulated smoke. The malformed timer exited 1.
 - Assembled and verified the five-entry manifest for the separate local RC.2 candidate. Recorded the reproducible archive inputs and the supervised bench handoff.
+- Retried compact navigation on RC.2, found the clipped connection card, and repaired it under ISS-0057. Extended the existing headless navigation assertion to exercise the card through collapse and expansion.
+- Replayed the full local acceptance suite from the RC.3 source archive. The staged executable passed the Windows startup checks, displayed connection status in both navigation layouts, and rendered 247 simulated LiDAR samples. The five-entry manifest verified.

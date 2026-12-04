@@ -8,5 +8,5 @@
 ## Final disposition
 
 - Retained ignored POLISH Cargo targets, archived source, local logs and the two smoke staging directories under test/build. These hold the test provenance and keep incremental builds useful.
-- Tracked the reviewed visual captures and RC.2 metadata. The release ignore rule covers the local executable.
+- Tracked the reviewed visual captures and the RC.2 and RC.3 metadata. The release ignore rule covers both local executables.
 - The seven original checkout fingerprints and the prior RC.1 release remain recoverable in place. No developer caches or earlier audit records were removed.

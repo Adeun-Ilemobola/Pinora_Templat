@@ -1,0 +1,11 @@
+Operation: POLISH (POLISH-2026-12-03)
+Release candidate: 0.8.0-alpha-gpui-rc.3
+Package: pinora-studio 0.8.0-alpha, protocol wire version 2
+Branch: feature/ui-gpui-migration
+Source commit: dd3b97e0220c2059eff41b3f61bf0895f84f74c4
+CANOPY baseline: cdf3ca74c6ff6b14a6a86a4885f967b7bc5c8941
+Origin: https://github.com/Adeun-Ilemobola/Pinora_Templat.git
+Target: x86_64-pc-windows-msvc
+Resolved GPUI Kit: 0.11.0 with gpui-pre 0.3.14
+Provenance: Git archive of the source commit with its locked path dependencies
+Release disposition: Local Windows candidate, physical bench pending

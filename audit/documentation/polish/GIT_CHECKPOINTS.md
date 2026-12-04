@@ -25,6 +25,8 @@ Operation POLISH-2026-12-03 started on feature/ui-gpui-migration with HEAD and u
 | 2 | fda06e334961d2b0a07bf5ba874b44b5f14fbf41 | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
 | 3 | 8b89b90bf708a57a252b05c26fd43337890711b7 | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
 | 4 | 8fc1143ec6d577869794f30a6b3dd044e57f234a | GitHub push succeeded and git ls-remote returned this exact SHA on the migration ref. |
-| 5 source | 36e951a2ac81c235a83ebd0984bd1cf6f860597e | GitHub push succeeded and git ls-remote matched. The native release uses the archive of this commit. |
+| 5 source | 36e951a2ac81c235a83ebd0984bd1cf6f860597e | GitHub push succeeded and git ls-remote matched. RC.2 uses the archive of this commit. |
+| 5 RC.2 delivery | cecd452635870b52d15b68f1209e31e89abbd7c3 | GitHub push succeeded and git ls-remote matched. Includes the firmware-host test-only lint fix. |
+| 5 RC.3 source | dd3b97e0220c2059eff41b3f61bf0895f84f74c4 | Includes the compact navigation repair and regression. The final native candidate is built from its archive. |
 
-Phase 5 delivery includes the release evidence and a firmware-host test-only lint fix. The delivery receipt follows below once GitHub returns the commit.
+[GitHub Actions run 25](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47270137272) passed all three jobs on the RC.2 delivery checkpoint. It verified native GPUI, legacy Tauri, and the protocol/firmware-host suite and strict Clippy after the test-only correction.

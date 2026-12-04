@@ -2,7 +2,7 @@
 
 ## Operation POLISH release status
 
-Source authority is 0.8.0-alpha in `pinora.toml` and `UI_GPUI/Cargo.toml`, with protocol wire version 2. The local [POLISH RC.2 build](../../release/0.8.0-alpha-gpui-rc.2/BUILD_REPORT.md) uses source `36e951a2ac81c235a83ebd0984bd1cf6f860597e`. Its Windows x64 executable is 28,840,448 bytes with SHA-256 `282e3e7c23e1dc9c473f4dcaa5de2119c18b4527c91e6db2d52f4fcc7fa2e452`. All five manifest entries and the exact executable's simulated startup were verified. The executable stays local and the candidate metadata is versioned on the migration branch. Physical verification remains pending. CANOPY RC.1 is retained.
+Source authority is 0.8.0-alpha in `pinora.toml` and `UI_GPUI/Cargo.toml`, with protocol wire version 2. The final local [POLISH RC.3 build](../../release/0.8.0-alpha-gpui-rc.3/BUILD_REPORT.md) uses source `dd3b97e0220c2059eff41b3f61bf0895f84f74c4`. Its Windows x64 executable is 28,840,448 bytes with SHA-256 `292ab0a939453bf73a0e5dea400d0b91175cf6555dd522242a8d7dc67d33aadb`. All five manifest entries, startup, compact navigation and a simulated LiDAR scan were verified. The executable stays local and the candidate metadata is versioned on the migration branch. Physical verification remains pending. CANOPY RC.1 and POLISH RC.2 are retained.
 
 ## Historical MERIDIAN release status
 

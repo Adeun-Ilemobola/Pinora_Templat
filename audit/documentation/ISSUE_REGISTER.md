@@ -1,8 +1,8 @@
 # Issue Register — Operation MERIDIAN
 
-## Active operation POLISH (ISS-0047–ISS-0056)
+## Active operation POLISH (ISS-0047–ISS-0057)
 
-POLISH subtotal **10 Verified** (1 High, 7 Medium, 2 Low). Across recorded operations there are **56** issues (54 Verified, 1 Partially Fixed, 1 Open). ISS-0046 continues to cover the physical ESP32 bench and legacy Cargo cache limitation.
+POLISH subtotal **11 Verified** (1 High, 7 Medium, 3 Low). Across recorded operations there are **57** issues (55 Verified, 1 Partially Fixed, 1 Open). ISS-0046 continues to cover the physical ESP32 bench and legacy Cargo cache limitation.
 
 | ID | Severity | Type / Category | Confidence | Phase | Status | Summary |
 |---|---|---|---|---|---|---|
@@ -15,7 +15,8 @@ POLISH subtotal **10 Verified** (1 High, 7 Medium, 2 Low). Across recorded opera
 | [ISS-0053](../issues/medium/ISS-0053.md) | Medium | Defect / startup verification | High | POLISH 4 | Verified | Native success status requires a created window |
 | [ISS-0054](../issues/medium/ISS-0054.md) | Medium | Defect / transport discovery | High | POLISH 4 | Verified | USB and SPP inventory reports and loading state agree |
 | [ISS-0055](../issues/medium/ISS-0055.md) | Medium | Defect / transport identification | High | POLISH 5 | Verified | USB discovery and open require OS-identified USB serial |
-| [ISS-0056](../issues/low/ISS-0056.md) | Low | Defect / CI lint gate | High | POLISH 5 | Verified locally | Removed a redundant Copy clone from the firmware-host test |
+| [ISS-0056](../issues/low/ISS-0056.md) | Low | Defect / CI lint gate | High | POLISH 5 | Verified | Removed a redundant Copy clone from the firmware-host test |
+| [ISS-0057](../issues/low/ISS-0057.md) | Low | Defect / visual layout | High | POLISH 5 | Verified | The icon rail omits the expanded connection card |
 
 ## Historical MERIDIAN record
 

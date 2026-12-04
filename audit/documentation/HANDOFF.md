@@ -1,6 +1,6 @@
 # Handoff — Operation POLISH (POLISH-2026-12-03)
 
-Phases 0–5 are complete on `feature/ui-gpui-migration`. The [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) records the verified checkpoints and fingerprints of the maintainer's seven starting changes. The local [RC.2 candidate](../../release/0.8.0-alpha-gpui-rc.2/RELEASE_NOTES.md) was built from archived commit `36e951a2ac81c235a83ebd0984bd1cf6f860597e` with its committed LiDAR implementation and example Wi-Fi configuration. CANOPY RC.1 and earlier audit records are retained.
+Phases 0–5 are complete on `feature/ui-gpui-migration`. The [POLISH Git ledger](polish/GIT_CHECKPOINTS.md) records the verified checkpoints and fingerprints of the maintainer's seven starting changes. The local [RC.3 candidate](../../release/0.8.0-alpha-gpui-rc.3/RELEASE_NOTES.md) was built from archived commit `dd3b97e0220c2059eff41b3f61bf0895f84f74c4` with its committed LiDAR implementation and example Wi-Fi configuration. RC.2, CANOPY RC.1 and earlier audit records are retained.
 
 | Task | Command |
 |---|---|

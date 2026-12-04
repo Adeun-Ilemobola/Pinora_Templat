@@ -54,7 +54,7 @@ Physical USB, Bluetooth, Wi-Fi/ESP32 and LiDAR bench checks remain pending. No d
 - The current Windows binary with `--simulate` and `PINORA_SMOKE_EXIT_MS=900` exited 0. The same executable with `PINORA_SMOKE_EXIT_MS=invalid` exited 1. Window-error propagation also follows the inspected GPUI Windows quit path. No native GPU fault was injected.
 - Replayed the same release workload via `cargo +stable test --manifest-path UI_GPUI/Cargo.toml --release --locked --test lidar_viz_and_bench full_181x181 -- --nocapture`. Phase 4 measured 24.37 ms ingest, 0.14 ms grid rebuild, 6,079 runs and 191 KiB grid for 32,761 cells in 328 chunks. Baseline measured 25.44 ms and 0.14 ms respectively with equal run count and memory. Single runs show equivalent behavior on this fixture.
 
-## Phase 5 final local gates
+## Phase 5 RC.2 local gates
 
 Native and host checks ran on Windows 10.0.26300.0 with MSVC x64, Rust 1.99.1, PowerShell 7.6.9 and Just 1.58.0. Native tests and builds used an archived checkout at 36e951a2ac81c235a83ebd0984bd1cf6f860597e with isolated Cargo targets and offline registry access. Archive builds use the example Wi-Fi configuration, which allows deterministic loopback but requires configuration for physical Wi-Fi.
 
@@ -69,10 +69,16 @@ Native and host checks ran on Windows 10.0.26300.0 with MSVC x64, Rust 1.99.1, P
 | Release executable `--simulate` | Window creation reached Direct3D 11.1, then a 1400 ms smoke timer produced exit 0. Malformed smoke configuration produced exit 1. |
 | Firmware-host formatting, strict Clippy, and `--test auth_gate` after hosted finding | Passed, 8 focused cases. The full 151-case count was also rechecked on the working tree. |
 
-The final committed-source Dashboard rendered in a real Windows window at 1283×851 captured pixels, with Pinora Sage and System resolved to Dark. The final capture did not independently measure monitor DPI. The subsequent compact-navigation click timed out in computer use. The Phase 2 captures and automated compact/scaling assertions supply that coverage separately.
+The committed-source debug Dashboard rendered in a real Windows window at roughly 1283×851 captured pixels, with Pinora Sage and System resolved to Dark. The capture did not independently measure monitor DPI. The first compact-navigation click timed out in computer use. Retrying on the RC.2 release confirmed the compact rail and exposed a clipped connection card, tracked in ISS-0057.
 
 The exact post-test RC.2 executable and its local smoke logs are staged in `test/build/polish-rc2-final-smoke`. The release manifest records the matching executable hash. The native debug and release test logs are `test/build/polish-final-debug-36e951a.log` and `test/build/polish-final-release-36e951a.log`.
 
 GitHub Actions run [24](https://github.com/Adeun-Ilemobola/Pinora_Templat/actions/runs/47268377364) exposed the strict firmware-host lint in ISS-0056. The firmware-host regression, protocol and legacy Windows job results in that run passed before the affected lint step. Final hosted status is tracked next to the Git receipt.
 
 Physical programming and USB, SPP, LAN Wi-Fi and LiDAR bench verification remain pending under ISS-0046.
+
+## Phase 5 RC.3 final gates
+
+The RC.3 source archive is `dd3b97e0220c2059eff41b3f61bf0895f84f74c4`. With the same Windows toolchain and separate Cargo targets, `just check-ui`, `just build-ui`, `just test-all`, `just test-ui release`, and `just build-ui release` all passed. Native tests passed 64 per profile. Protocol passed 34 and firmware-host passed 151. All 17 workflow test doubles passed. Recipe dry runs covered explicit ESP32 port and release profiles, the hardware-free build, the flash-only no-monitor mode and legacy launch routing.
+
+The exact staged executable initialized Direct3D 11.1 with the timed simulated launch and exited 0. The malformed timer exited 1. The interactive Windows check verified collapse and expansion, an uninterrupted connection status bar, and a 247-sample simulated LiDAR scan. Local logs are `test/build/polish-final-debug-dd3b97e.log`, `test/build/polish-final-release-dd3b97e.log`, and `test/build/polish-rc3-smoke`. The full command matrix above records the scope of cross-build and physical tests.
